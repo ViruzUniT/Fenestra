@@ -1,0 +1,10 @@
+[package]
+name = "fenestra-core"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+tracing.workspace = true
+
+[lints]
+workspace = true

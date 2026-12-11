@@ -4,7 +4,6 @@ Fenestra: tiling window manager for Windows, written in Rust. Hyprland-style wor
 
 ## Docs (read when relevant, not by default)
 
-- `docs/status.md`: current milestone, next steps, decisions, known issues. Read before planning new work.
 - Roadmap lives in GitHub milestones and issues, not in a file. When planning or picking work, fetch only what's needed with the `gh` CLI, e.g. `gh issue list --milestone "<current>" --state open` or `gh issue view <n>`. Don't dump all issues. If `gh` isn't available or authenticated, ask the user.
 - `docs/architecture.md`: threads, modules, data flow, Win32 integration points.
 - `docs/config.md`: config reference (generated from the config structs where possible).

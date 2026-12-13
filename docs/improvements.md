@@ -14,3 +14,5 @@
 - crates/fenestra/src/logging.rs: `mut invalid_log_lvl` flag set inside a closure → keep the parse `Result` and decide after `try_init`
 - crates/fenestra/src/logging.rs: errors are `format!`-ed into strings inside `Box<dyn Error>`, losing the source error → use `anyhow` context in startup code or a `thiserror` enum (§8, dependency needs OK)
 - crates/fenestra/src/logging.rs: log-dir choice is mixed into `init_log` → pull it into a small pure function that takes the two env values, so it can be unit tested
+- crates/fenestra-platform/src/error.rs: `Display`/`Error`/`From` written by hand → derive with `thiserror` as §8 prescribes (dependency needs OK)
+- crates/fenestra-platform/src/lib.rs: single-instance mutex name is a bare "Fenestra" (no namespace prefix, collision-prone) → name it `Local\Fenestra-<fixed GUID>`; never `Global\`, which would stop other users and Remote Desktop sessions from running their own Fenestra

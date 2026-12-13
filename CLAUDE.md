@@ -23,6 +23,7 @@ Fenestra: tiling window manager for Windows, written in Rust. Hyprland-style wor
 
 - All `unsafe` and raw Win32 calls live in the platform layer. Layout and workspace logic stay pure Rust and testable without Windows.
 - Never add dependencies, change the license, or commit build output (`target/`) without asking.
+- Everything is temporary, no changes shall be made to the OS or its settings
 
 ## Working mode
 

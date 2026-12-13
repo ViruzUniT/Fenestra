@@ -1,0 +1,3 @@
+[env]
+FENESTRA_LOG_DIR={value = "logging", relative = true}
+FENESTRA_LOG_LVL="trace"

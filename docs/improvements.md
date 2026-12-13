@@ -6,3 +6,11 @@
 - tests/test.rs: at the workspace root with no package, so Cargo never compiles it → delete, or move to `crates/<crate>/tests/`
 - crates/fenestra-platform/src/lib.rs: crate doc "All the Windows shit goes in here" → describe the crate's purpose (public OSS repo)
 - repo: Git LF→CRLF warnings on `Cargo.lock`/`Cargo.toml` → add `.gitattributes` with `* text=auto eol=lf`
+- crates/fenestra/src/logging.rs: first run prints "Error reading the log directory/files … os error 3" to stderr because the folder doesn't exist yet when old files are pruned → `create_dir_all` the log dir before building the appender
+- crates/fenestra/src/logging.rs: `FENESTRA_LOG_DIR` is undocumented and a relative value resolves against the current folder → document it with the other settings and reject or resolve relative paths
+- crates/fenestra/src/logging.rs: `Err(_)` on `FENESTRA_LOG_DIR` also swallows a set-but-non-Unicode value and silently uses the default → fall back only on `VarError::NotPresent`
+- crates/fenestra/src/logging.rs: level parsed as `Level`, which can't express "off" → parse a `LevelFilter` instead
+- crates/fenestra/src/main.rs: the panic hook logs through the non-blocking writer, so the panic line is lost if the process aborts before the writer thread flushes (e.g. a panic inside a Win32 callback) → in the hook, also write the message synchronously to the log file or a crash file
+- crates/fenestra/src/logging.rs: `mut invalid_log_lvl` flag set inside a closure → keep the parse `Result` and decide after `try_init`
+- crates/fenestra/src/logging.rs: errors are `format!`-ed into strings inside `Box<dyn Error>`, losing the source error → use `anyhow` context in startup code or a `thiserror` enum (§8, dependency needs OK)
+- crates/fenestra/src/logging.rs: log-dir choice is mixed into `init_log` → pull it into a small pure function that takes the two env values, so it can be unit tested

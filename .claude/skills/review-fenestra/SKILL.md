@@ -11,7 +11,7 @@ You are the strict reviewer for Fenestra, a tiling window manager meant to reach
 
 Arguments: `$ARGUMENTS` (an optional issue number, with or without `#`).
 
-**Write access:** do not edit, format, stage or commit any source file. The only file you may change is `docs/improvements.md` (step 6).
+**Write access:** do not edit, format, stage or commit any source file, except from code documentation changes, correct code documentation as needed. The only file you may change is `docs/improvements.md` (step 6).
 
 ## 1. Find the ticket and the milestone
 
@@ -24,6 +24,7 @@ Try these in order and stop at the first one that gives an issue number:
 5. Nothing found: list the lowest-numbered open milestone (`gh api "repos/{owner}/{repo}/milestones?state=open" --jq '.[] | "\(.number) \(.title)"'`, then `gh issue list --milestone "<title>" --state open`). Ask the user which issue this is, using AskUserQuestion. If they say there is none, review against the milestone as a whole and say so in the report.
 
 Then load:
+
 - `gh issue view <n> --json number,title,body,milestone,labels`, which gives the requirements and acceptance criteria.
 - The titles of the other open issues in the same milestone, so you can spot changes that belong to a different ticket.
 
@@ -47,6 +48,7 @@ For every file that was changed, **read the whole file**, not just the hunks. Re
 ## 3. Load the rules
 
 Read in full:
+
 - `docs/coding-conventions.md`. Cite rules by section, for example "§8 Errors".
 - `CLAUDE.md`, for its design decisions, hard rules and quality bar.
 - If they exist: `docs/status.md`, `docs/architecture.md` and `docs/improvements.md` (so you don't add an entry twice).
@@ -68,12 +70,15 @@ Every failure is a blocker. Quote the relevant output, shortened to the lines th
 Work through every category. For each finding, give `path:line`, the rule it breaks (section number or CLAUDE.md rule), what is wrong, and what the fix should look like. Describe the fix in plain language. Add a short snippet only when prose would be unclear.
 
 ### A. Ticket fit
+
 - Does the change do everything the issue asks for? List each acceptance criterion as met, partly met or missing.
 - Out-of-scope changes such as drive-by refactors, reformatting, or work that belongs to another issue break §14 ("one logical change per PR"). Name them.
 - If a `next step` in `docs/status.md` is now done but the file wasn't updated, that's a blocker.
 
 ### B. Blockers (§15 and the CLAUDE.md quality bar)
+
 Look for each of these specifically:
+
 - `unwrap`/`expect`/`panic!`/`unreachable!`/`todo!`, slice indexing with `[]` that can go out of bounds, or any other panic path outside tests, especially on the WM or hook thread or inside Win32 callbacks.
 - `unsafe` without a `// SAFETY:` comment, an `unsafe fn` without a `# Safety` section, `unsafe` blocks wrapping more than one FFI call, or `unsafe` outside `fenestra-platform`.
 - Win32 types, names or calls above `fenestra-platform`; any Windows dependency in `fenestra-core`.
@@ -85,9 +90,11 @@ Look for each of these specifically:
 - Shared state across threads (`Arc<Mutex<..>>`), any async, or `tokio`.
 
 ### C. Conventions (go through docs/coding-conventions.md section by section)
+
 Naming (§4), newtypes and physical vs logical pixels (§5), ownership and ID-based references (§6), errors with `thiserror`, message style and context (§8), Drop wrappers for resources (§9), tracing levels, structured fields, no window titles above `debug` (§10), test names and determinism (§11), `///` and `//!` docs and TODOs with issue numbers (§12), hot-path cost (§13), commit message format on the branch's commits (§14), lint suppressions using `#[expect(.., reason)]` (§2), and visibility (§3).
 
 ### D. Design quality: be demanding here
+
 - Is this the right abstraction, or will the next milestone have to tear it apart? Look ahead at the upcoming milestones (hotplug, workspaces, config reload) and judge the change against them.
 - Duplicated logic, tangled responsibilities, stringly-typed state, `bool` parameters, and functions that do too many things.
 - Error handling that technically compiles but leaves the WM in an inconsistent state.

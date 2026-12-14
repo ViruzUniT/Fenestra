@@ -1,7 +1,8 @@
-//! Fenestra's binary crate: The best window manager on Windows (hyprland inspired)
+//! Fenestra's binary crate: startup, logging and shutdown of the Hyprland-inspired
+//! tiling window manager for Windows.
 
 use crate::logging::init_log;
-use fenestra_platform::create_mutex;
+use fenestra_platform::{InstanceLock, InstanceLockError};
 
 mod logging;
 
@@ -12,12 +13,22 @@ fn main() -> Result<(), Box<dyn std::error::Error + Sync + Send>> {
     let default_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         let backtrace = std::backtrace::Backtrace::force_capture();
-        tracing::error!(panic = %info, %backtrace, "fenestra panicked");
+        tracing::error!(panic = %info, %backtrace, "Fenestra panicked");
         default_hook(info);
     }));
 
     tracing::trace!("creating mutex for program");
-    let _mutex_handle = create_mutex()?;
+    let _instance_lock = match InstanceLock::acquire() {
+        Ok(handle) => handle,
+        Err(InstanceLockError::AlreadyRunning) => {
+            tracing::info!("program already running");
+            return Ok(());
+        }
+        Err(err @ InstanceLockError::Mutex(_)) => {
+            tracing::error!(error=%err,"failed to acquire instance lock");
+            return Err(err.into());
+        }
+    };
 
     tracing::info!(version= %env!("CARGO_PKG_VERSION"), "Starting up");
     tracing::info!("Shutting down");

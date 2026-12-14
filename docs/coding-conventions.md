@@ -88,7 +88,7 @@ Follow the [Rust API Guidelines](https://rust-lang.github.io/api-guidelines/nami
 - **No `unwrap`, `expect`, `panic!`, `unreachable!` or `todo!` outside tests.** Use `?`, `let else`, `if let`, or `.ok_or(...)`. Indexing with `[]` that can go out of bounds counts too; use `.get()`.
   _Why:_ a panic in a window manager can leave windows cloaked or the keyboard hook dead. Users then lose windows.
 - **Foreign windows can disappear at any moment.** A failed Win32 call on another app's window is normal, not a bug: log at `debug`, drop the window from state, move on.
-- Error messages: lowercase, no trailing period, say what failed and with what (`"failed to cloak window {id:?}"`). Add context with `.map_err` instead of losing the original error.
+- Error messages: lowercase, no trailing period, say what failed and with what (`"failed to cloak window {id:?}"`). The name "Fenestra" stays capitalized even at the start (`"Fenestra is already running"`), see §12. Add context with `.map_err` instead of losing the original error.
 - Config errors are user-facing: they name the file, line, key and what's expected, and never crash Fenestra. On a bad reload, keep running with the previous config.
 
 ## 9. Unsafe and Win32 FFI
@@ -132,6 +132,7 @@ let hr = unsafe { set_cloak(hwnd, cloak) };
 
 - Every `pub` item has a `///` doc comment: one-line summary first, then details. Every module starts with `//!` saying what it's for.
 - Comments explain **why**, not what. The code already says what.
+- **"Fenestra" always starts with a capital F** in prose: docs, comments, log and error messages, UI text. Identifiers follow their own naming rules (`fenestra_core`, `FENESTRA_LOG_DIR`, `fenestra.log`).
 - Config structs' doc comments are the config reference. Write them for users: what the option does, default value, example.
 - `TODO` comments need an issue number: `// TODO(#42): handle rotated monitors`.
 - Larger design stays in `docs/architecture.md`, not in comments.

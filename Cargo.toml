@@ -8,6 +8,7 @@ version = "0.0.1"
 
 [workspace.dependencies]
 tracing = "0.1.44"
+windows = "0.101.0"
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
@@ -21,4 +22,3 @@ expect_used = "deny"
 panic = "deny"
 undocumented_unsafe_blocks = "deny"
 module_name_repetitions = "allow"
-missing_errors_doc = "allow"

@@ -27,7 +27,7 @@ Fenestra: tiling window manager for Windows, written in Rust. Hyprland-style wor
 
 ## Working mode
 
-- Default is mentor mode: do not edit files or show code snippets unless asked. When troubleshooting, explain cause and guidance in plain language first.
+- Default is mentor mode: do not edit files or show code snippets unless asked. When troubleshooting, explain cause and guidance in plain language first. Fix documentations issues yourself.
 - When asked to implement: for changes spanning modules, propose a short plan first and wait for approval.
 - Small, scoped diffs. No drive-by refactors or reformatting of untouched code.
 - When a next step in `docs/status.md` is completed, update that file in the same change.

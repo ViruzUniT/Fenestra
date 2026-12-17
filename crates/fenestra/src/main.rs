@@ -2,7 +2,7 @@
 //! tiling window manager for Windows.
 
 use crate::logging::init_log;
-use fenestra_platform::{Event, EventLoop, InstanceLock, InstanceLockError, ShutdownReason};
+use fenestra_platform::{EventWindow, InstanceLock, InstanceLockError};
 
 mod logging;
 
@@ -30,32 +30,18 @@ fn main() -> Result<(), Box<dyn std::error::Error + Sync + Send>> {
         }
     };
 
-    // Declared after the lock so it drops first: the window and console handler go away
-    // before the lock is released and before the log guard flushes the last lines.
-    tracing::trace!("creating event loop");
-    let event_loop = match EventLoop::new() {
-        Ok(event_loop) => event_loop,
+    // Declared after the lock so it drops first: the window goes away before the lock is
+    // released.
+    tracing::trace!("creating event window");
+    let _event_window = match EventWindow::new() {
+        Ok(event_window) => event_window,
         Err(err) => {
-            tracing::error!(error = %err, "failed to create event loop");
+            tracing::error!(error = %err, "failed to create event window");
             return Err(err.into());
         }
     };
 
     tracing::info!(version= %env!("CARGO_PKG_VERSION"), "Starting up");
-    let result = event_loop.run(|event| match event {
-        Event::Shutdown(reason) => shutdown(reason),
-    });
-    if let Err(err) = result {
-        tracing::error!(error = %err, "event loop failed");
-        return Err(err.into());
-    }
+    tracing::info!("Shutting down");
     Ok(())
-}
-
-/// Fenestra's shutdown sequence. Runs exactly once, on the WM thread, before the event loop
-/// ends. On sign-out Windows may end the process right after this returns, so all cleanup
-/// belongs here.
-fn shutdown(reason: ShutdownReason) {
-    tracing::info!(?reason, "Fenestra shutting down");
-    // TODO(#4): restore every window Fenestra has cloaked.
 }

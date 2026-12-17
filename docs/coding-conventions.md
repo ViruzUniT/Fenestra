@@ -123,7 +123,7 @@ let hr = unsafe { set_cloak(hwnd, cloak) };
 ## 11. Tests
 
 - `fenestra-core` logic gets unit tests: every layout operation (insert, remove, swap, resize), workspace switching and monitor migration. A bug fix comes with a test that fails without it.
-- Unit tests go in a `#[cfg(test)] mod tests` at the bottom of the same file. Cross-module tests go in `crates/<crate>/tests/`.
+- Unit tests go in `src/tests/<module>.rs` of the same crate, declared from `src/tests.rs`, which `lib.rs` includes as `#[cfg(test)] mod tests;`. Items they need are `pub(crate)`, never `pub` just for tests. Tests of only the public API go in `crates/<crate>/tests/`.
 - Test names describe the behavior: `removing_last_window_leaves_empty_workspace`, not `test_remove`.
 - Tests don't touch real windows or monitors. Platform code that can't be unit tested gets a written manual check in the PR (what to do, what should happen).
 - Tests must be deterministic: no sleeps, no real clocks, no reliance on `HashMap` order.

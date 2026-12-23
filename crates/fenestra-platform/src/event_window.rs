@@ -13,19 +13,23 @@ use std::fmt;
 
 use windows::{
     Win32::{
-        Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM},
-        System::LibraryLoader::GetModuleHandleW,
+        Foundation::{GetLastError, HINSTANCE, HWND, LPARAM, LRESULT, WPARAM},
+        System::{Console, LibraryLoader::GetModuleHandleW, Threading::GetCurrentProcess},
         UI::WindowsAndMessaging::{
             CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW, MSG,
-            RegisterClassExW, TranslateMessage, UnregisterClassW, WM_CLOSE, WM_DISPLAYCHANGE,
-            WM_ENDSESSION, WM_QUERYENDSESSION, WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_POPUP,
+            PostMessageW, RegisterClassExW, TranslateMessage, UnregisterClassW, WM_APP, WM_CLOSE,
+            WM_DISPLAYCHANGE, WM_ENDSESSION, WM_QUERYENDSESSION, WNDCLASSEXW, WS_EX_TOOLWINDOW,
+            WS_POPUP,
         },
     },
-    core::{PCWSTR, w},
+    core::{BOOL, PCWSTR, w},
 };
 
 /// Window class of the hidden event window.
 const CLASS_NAME: PCWSTR = w!("FenestraEventWindow");
+
+/// Claude pls doc and change the var name to smth better(if needed)
+const FENESTRA_APP: u32 = WM_APP + 1;
 
 thread_local! {
     /// Events the window procedure has queued and the message loop hasn't taken yet.
@@ -116,16 +120,16 @@ impl EventWindow {
             unsafe { GetModuleHandleW(None) }.map_err(setup_error("get the module handle"))?;
         event_window.instance = HINSTANCE::from(module);
 
-        let class = WNDCLASSEXW {
+        let wnd_class = WNDCLASSEXW {
             cbSize: u32::try_from(size_of::<WNDCLASSEXW>()).unwrap_or(u32::MAX),
             lpfnWndProc: Some(window_proc),
             hInstance: event_window.instance,
             lpszClassName: CLASS_NAME,
             ..Default::default()
         };
-        // SAFETY: `class` is a fully initialized `WNDCLASSEXW` on the stack that outlives
+        // SAFETY: `wnd_class` is a fully initialized `WNDCLASSEXW` on the stack that outlives
         // the call, `cbSize` matches its size, and `CLASS_NAME` is a static wide string.
-        if unsafe { RegisterClassExW(&raw const class) } == 0 {
+        if unsafe { RegisterClassExW(&raw const wnd_class) } == 0 {
             return Err(setup_error("register the event window class")(
                 windows::core::Error::from_thread(),
             ));
@@ -164,27 +168,88 @@ impl EventWindow {
     ///
     /// Must be called on the thread that created the window, which `EventWindow` not
     /// being `Send` already guarantees.
-    #[must_use]
-    pub fn run<F: FnMut(Event)>(self, mut handler: F) -> ShutdownReason {
+    /// # Errors
+    /// If the porgram detects and crash error from windows it returns an error otherwise its ok
+    pub fn run<F: FnMut(Event) -> Option<ShutdownReason>>(
+        self,
+        mut handler: F,
+    ) -> Result<ShutdownReason, EventWindowError> {
         let mut msg = MSG {
             ..Default::default()
         };
 
-        // `GetMessageW` returns 0 for WM_QUIT and -1 on failure, so `> 0` ends the loop in
-        // both cases instead of spinning on an error.
-        // SAFETY: `msg` is a valid, writable `MSG` on the stack. The filter is `None`, not
-        // this window: WM_QUIT is a thread message without a window, so a window filter
-        // would never receive it and the loop would never end.
-        while unsafe { GetMessageW(&raw mut msg, None, 0, 0) }.0 > 0 {
+        tracing::trace!("setting ctrl handler");
+        // SAFETY: `ctrl_handler` is a static function with the signature Windows expects, and it never panics.
+        unsafe { Console::SetConsoleCtrlHandler(Some(ctrl_handler), true) }
+            .map_err(setup_error("ctrl handler could not be setup"))?;
+        tracing::debug!("ctrl handler is set");
+
+        loop {
+            // `GetMessageW` returns 0 for WM_QUIT and -1 on failure, so `> 0` ends the loop in
+            // both cases instead of spinning on an error.
+            // SAFETY: `msg` is a valid, writable `MSG` on the stack. The filter is `None`, not
+            // this window: WM_QUIT is a thread message without a window, so a window filter
+            // would never receive it and the loop would never end.
+            let res = unsafe { GetMessageW(&raw mut msg, None, 0, 0) }.0;
+            if res < 0 {
+                break;
+            }
+            if res == 0 {
+                return Ok(ShutdownReason::Quit);
+            }
+
             // SAFETY: `msg` was just filled in by `GetMessageW`.
+            // TODO: mby handle the return value
             let _ = unsafe { TranslateMessage(&raw const msg) };
             // SAFETY: as above; for our window this calls `window_proc`.
             unsafe { DispatchMessageW(&raw const msg) };
+            if msg.message == WM_CLOSE {
+                match msg.wParam.0.try_into().unwrap_or(u32::MAX) {
+                    Console::CTRL_C_EVENT
+                        //TODO(#4): improve close event
+                    | Console::CTRL_CLOSE_EVENT
+                    | Console::CTRL_BREAK_EVENT => return Ok(ShutdownReason::CtrlC),
+                    _ => return Ok(ShutdownReason::Quit),
+                }
+            }
             while let Some(event) = next_event() {
-                handler(event);
+                let res = handler(event);
+                if let Some(some_res) = res {
+                    return Ok(some_res);
+                }
             }
         }
-        ShutdownReason::Quit
+        // SAFETY: Ig `GetLastError` cant fuck shit up?
+        Err(setup_error("getting the message failed")(unsafe {
+            GetLastError().into()
+        }))
+    }
+}
+
+extern "system" fn ctrl_handler(fdw_ctrl_type: u32) -> BOOL {
+    match fdw_ctrl_type {
+        Console::CTRL_C_EVENT
+        | Console::CTRL_CLOSE_EVENT
+        | Console::CTRL_BREAK_EVENT
+        | Console::CTRL_LOGOFF_EVENT
+        | Console::CTRL_SHUTDOWN_EVENT => {
+            //SAFETY:: Claude pls my sweet boi
+            if unsafe {
+                PostMessageW(
+                    Some(HWND(GetCurrentProcess().0)),
+                    FENESTRA_APP,
+                    WPARAM(fdw_ctrl_type.try_into().unwrap_or(usize::MAX)),
+                    LPARAM(0),
+                )
+            }
+            .is_err()
+            {
+                tracing::error!("could not add close event to queue: not shutting down (FUCK)");
+            }
+            BOOL::from(true)
+        }
+
+        _ => BOOL::from(false),
     }
 }
 
@@ -228,7 +293,6 @@ pub(crate) fn queue_event(event: Event) {
 }
 
 /// Takes the oldest event off this thread's queue.
-#[cfg_attr(not(test))]
 pub(crate) fn next_event() -> Option<Event> {
     EVENTS
         .try_with(|events| events.try_borrow_mut().ok()?.pop_front())

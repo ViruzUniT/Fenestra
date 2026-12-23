@@ -10,8 +10,10 @@ windows = { workspace = true, features = [
     "Win32_Security",
     "Win32_System_LibraryLoader",
     "Win32_System_Threading",
+    "Win32_System_Console",
     "Win32_UI_WindowsAndMessaging",
 ] }
+tracing.workspace = true
 
 [lints]
 workspace = true

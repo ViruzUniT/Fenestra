@@ -22,3 +22,6 @@
 - crates/fenestra-platform/src/event_window.rs: `EventWindow` is `!Send` only because `HWND` happens to hold a raw pointer → add an explicit `PhantomData<*const ()>` marker so the "WM thread only" guarantee doesn't depend on a `windows` crate detail
 - crates/fenestra-platform/src/event_window.rs: when the message loop comes back, other threads (the hook thread) need a way to wake it → a `Send` proxy that pushes onto the mpsc channel and posts a `WM_APP` wake message to the event window
 - crates/fenestra-platform/src/event_window.rs: the hidden "Fenestra" window is a real top-level window → window enumeration and WinEvent handling must skip it by HWND once window management lands (#4 and later)
+- crates/fenestra-platform/src/event_window.rs: `cbSize` is computed at runtime with `try_from(..).unwrap_or(u32::MAX)`, which would silently pass a wrong size → a `const` computed once with a compile-time check
+- crates/fenestra-platform/src/event_window.rs: the platform type is named `Event`, the same name §7 gives the WM's channel enum → rename it (e.g. `SystemEvent`) before the WM-level `Event` exists
+- CLAUDE.md: points to `docs/status.md` and `docs/architecture.md`, which don't exist → create them or drop the references

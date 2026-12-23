@@ -2,7 +2,10 @@
 //! tiling window manager for Windows.
 
 use crate::logging::init_log;
-use fenestra_platform::{EventWindow, InstanceLock, InstanceLockError};
+use fenestra_platform::{
+    Event, EventWindow, InstanceLock, InstanceLockError,
+    ShutdownReason::{self, Quit},
+};
 
 mod logging;
 
@@ -33,15 +36,29 @@ fn main() -> Result<(), Box<dyn std::error::Error + Sync + Send>> {
     // Declared after the lock so it drops first: the window goes away before the lock is
     // released.
     tracing::trace!("creating event window");
-    let _event_window = match EventWindow::new() {
+    let event_window = match EventWindow::new() {
         Ok(event_window) => event_window,
         Err(err) => {
             tracing::error!(error = %err, "failed to create event window");
             return Err(err.into());
         }
     };
-
     tracing::info!(version= %env!("CARGO_PKG_VERSION"), "Starting up");
+    let shutdown_reason = event_window.run(window_handler);
+    if let Err(err) = shutdown_reason {
+        tracing::error!("Fenestra crashed. EXITING: {}", err);
+    }
+
     tracing::info!("Shutting down");
     Ok(())
+}
+
+fn window_handler(event: Event) -> Option<ShutdownReason> {
+    match event {
+        Event::CloseRequested | Event::SessionEnding => Some(Quit),
+        Event::DisplayChanged => {
+            tracing::warn!("display changes are not currently supported");
+            None
+        }
+    }
 }

@@ -25,3 +25,5 @@
 - crates/fenestra-platform/src/event_window.rs: `cbSize` is computed at runtime with `try_from(..).unwrap_or(u32::MAX)`, which would silently pass a wrong size → a `const` computed once with a compile-time check
 - crates/fenestra-platform/src/event_window.rs: the platform type is named `Event`, the same name §7 gives the WM's channel enum → rename it (e.g. `SystemEvent`) before the WM-level `Event` exists
 - CLAUDE.md: points to `docs/status.md` and `docs/architecture.md`, which don't exist → create them or drop the references
+- crates/fenestra-platform/src/event_window.rs: `ctrl_handler` matches `CTRL_LOGOFF_EVENT`/`CTRL_SHUTDOWN_EVENT`, which never reach a process that owns a window (it gets `WM_ENDSESSION`) → drop those arms
+- crates/fenestra/src/main.rs: "Shutting down" doesn't say why → log the `ShutdownReason` as a structured field

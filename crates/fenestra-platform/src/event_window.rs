@@ -9,12 +9,15 @@
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
+use std::ffi::c_void;
 use std::fmt;
+use std::ptr;
+use std::sync::atomic::{AtomicPtr, Ordering};
 
 use windows::{
     Win32::{
         Foundation::{GetLastError, HINSTANCE, HWND, LPARAM, LRESULT, WPARAM},
-        System::{Console, LibraryLoader::GetModuleHandleW, Threading::GetCurrentProcess},
+        System::{Console, LibraryLoader::GetModuleHandleW},
         UI::WindowsAndMessaging::{
             CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW, MSG,
             PostMessageW, RegisterClassExW, TranslateMessage, UnregisterClassW, WM_APP, WM_CLOSE,
@@ -28,8 +31,17 @@ use windows::{
 /// Window class of the hidden event window.
 const CLASS_NAME: PCWSTR = w!("FenestraEventWindow");
 
-/// Claude pls doc and change the var name to smth better(if needed)
+/// Private message the console control handler posts to the event window to report
+/// Ctrl+C, Ctrl+Break or a closed console. Values from `WM_APP` up are reserved for an
+/// application's own messages, so nothing else sends this one.
 const FENESTRA_APP: u32 = WM_APP + 1;
+
+/// Handle of the live event window, or null while there is none.
+///
+/// Windows runs the console control handler on a thread of its own and passes it no
+/// context, so this is the only way for the handler to find the window to post to. Only
+/// the handle value is shared; the window itself is still used only on the WM thread.
+static EVENT_WINDOW: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
 
 thread_local! {
     /// Events the window procedure has queued and the message loop hasn't taken yet.
@@ -50,7 +62,7 @@ pub enum Event {
     SessionEnding,
 }
 
-/// Why the event window could not be created.
+/// Why setting up or running the event window failed.
 #[derive(Debug)]
 pub struct EventWindowError {
     /// What was being set up.
@@ -92,20 +104,22 @@ pub struct EventWindow {
 /// Why [`EventWindow::run`] returned.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ShutdownReason {
-    /// The thread received a quit message, or reading the message queue failed.
+    /// The thread received a quit message, or the event handler asked to stop.
     Quit,
-    /// Ctrl+C or Ctrl+Break in the console Fenestra was started from.
+    /// Ctrl+C or Ctrl+Break in the console Fenestra was started from, or that console
+    /// was closed.
     CtrlC,
 }
 
 impl EventWindow {
-    /// Registers the window class and creates the hidden window.
+    /// Registers the window class, creates the hidden window and installs the console
+    /// control handler.
     ///
     /// # Errors
     ///
-    /// [`EventWindowError`] if getting the module handle, registering the class or creating
-    /// the window fails, for example because an event window already exists in this
-    /// process. Everything set up so far is undone.
+    /// [`EventWindowError`] if getting the module handle, registering the class, creating
+    /// the window or installing the console control handler fails, for example because an
+    /// event window already exists in this process. Everything set up so far is undone.
     pub fn new() -> Result<Self, EventWindowError> {
         // From here on, `Drop` undoes whatever has been set up if a later step fails.
         let mut event_window = Self {
@@ -155,6 +169,13 @@ impl EventWindow {
             )
         }
         .map_err(setup_error("create the event window"))?;
+        EVENT_WINDOW.store(event_window.window.0, Ordering::Release);
+
+        tracing::trace!("setting ctrl handler");
+        // SAFETY: `ctrl_handler` is a static function with the signature Windows expects, and it never panics.
+        unsafe { Console::SetConsoleCtrlHandler(Some(ctrl_handler), true) }
+            .map_err(setup_error("install the ctrl handler"))?;
+        tracing::debug!("ctrl handler is set");
 
         Ok(event_window)
     }
@@ -168,8 +189,10 @@ impl EventWindow {
     ///
     /// Must be called on the thread that created the window, which `EventWindow` not
     /// being `Send` already guarantees.
+    ///
     /// # Errors
-    /// If the porgram detects and crash error from windows it returns an error otherwise its ok
+    ///
+    /// [`EventWindowError`] if reading the message queue fails.
     pub fn run<F: FnMut(Event) -> Option<ShutdownReason>>(
         self,
         mut handler: F,
@@ -177,12 +200,6 @@ impl EventWindow {
         let mut msg = MSG {
             ..Default::default()
         };
-
-        tracing::trace!("setting ctrl handler");
-        // SAFETY: `ctrl_handler` is a static function with the signature Windows expects, and it never panics.
-        unsafe { Console::SetConsoleCtrlHandler(Some(ctrl_handler), true) }
-            .map_err(setup_error("ctrl handler could not be setup"))?;
-        tracing::debug!("ctrl handler is set");
 
         loop {
             // `GetMessageW` returns 0 for WM_QUIT and -1 on failure, so `> 0` ends the loop in
@@ -199,11 +216,12 @@ impl EventWindow {
             }
 
             // SAFETY: `msg` was just filled in by `GetMessageW`.
-            // TODO: mby handle the return value
+            // The return value only says whether a character message was generated, which
+            // Fenestra doesn't need.
             let _ = unsafe { TranslateMessage(&raw const msg) };
             // SAFETY: as above; for our window this calls `window_proc`.
             unsafe { DispatchMessageW(&raw const msg) };
-            if msg.message == WM_CLOSE {
+            if msg.message == FENESTRA_APP + 1 {
                 match msg.wParam.0.try_into().unwrap_or(u32::MAX) {
                     Console::CTRL_C_EVENT
                         //TODO(#4): improve close event
@@ -219,42 +237,19 @@ impl EventWindow {
                 }
             }
         }
-        // SAFETY: Ig `GetLastError` cant fuck shit up?
-        Err(setup_error("getting the message failed")(unsafe {
+        // SAFETY: `GetLastError` has no preconditions and only reads this thread's
+        // last-error value, which the failed `GetMessageW` just set; nothing ran in between.
+        Err(setup_error("read the message queue")(unsafe {
             GetLastError().into()
         }))
     }
 }
 
-extern "system" fn ctrl_handler(fdw_ctrl_type: u32) -> BOOL {
-    match fdw_ctrl_type {
-        Console::CTRL_C_EVENT
-        | Console::CTRL_CLOSE_EVENT
-        | Console::CTRL_BREAK_EVENT
-        | Console::CTRL_LOGOFF_EVENT
-        | Console::CTRL_SHUTDOWN_EVENT => {
-            //SAFETY:: Claude pls my sweet boi
-            if unsafe {
-                PostMessageW(
-                    Some(HWND(GetCurrentProcess().0)),
-                    FENESTRA_APP,
-                    WPARAM(fdw_ctrl_type.try_into().unwrap_or(usize::MAX)),
-                    LPARAM(0),
-                )
-            }
-            .is_err()
-            {
-                tracing::error!("could not add close event to queue: not shutting down (FUCK)");
-            }
-            BOOL::from(true)
-        }
-
-        _ => BOOL::from(false),
-    }
-}
-
 impl Drop for EventWindow {
     fn drop(&mut self) {
+        // Cleared before the window is destroyed, so the console control handler stops
+        // posting to it first.
+        EVENT_WINDOW.store(ptr::null_mut(), Ordering::Release);
         if !self.window.is_invalid() {
             // SAFETY: the window was created by this value on this thread (`EventWindow` is
             // not `Send`) and is destroyed only here.
@@ -264,6 +259,13 @@ impl Drop for EventWindow {
             // SAFETY: the class was registered in `new` with this instance, and its only
             // window was destroyed above.
             let _ = unsafe { UnregisterClassW(CLASS_NAME, Some(self.instance)) };
+        }
+
+        // SAFETY: CLAUDE
+        let res = unsafe { Console::SetConsoleCtrlHandler(Some(ctrl_handler), false) }
+            .map_err(setup_error("remove the console control handler"));
+        if let Err(err) = res {
+            tracing::error!(err=%err, "failed to remove the console control handler");
         }
     }
 }
@@ -305,6 +307,7 @@ pub(crate) fn next_event() -> Option<Event> {
 /// Only translates and queues: it never runs Fenestra's logic, because Windows can call it
 /// while that logic is in the middle of a Win32 call. Must never panic, since unwinding
 /// into Windows aborts the process.
+/// SAFETY: claudeeeee pls
 unsafe extern "system" fn window_proc(
     window: HWND,
     message: u32,
@@ -325,4 +328,37 @@ unsafe extern "system" fn window_proc(
     }
     // SAFETY: forwards the unchanged arguments Windows passed to this procedure.
     unsafe { DefWindowProcW(window, message, wparam, lparam) }
+}
+
+extern "system" fn ctrl_handler(fdw_ctrl_type: u32) -> BOOL {
+    match fdw_ctrl_type {
+        Console::CTRL_C_EVENT
+        | Console::CTRL_CLOSE_EVENT
+        | Console::CTRL_BREAK_EVENT
+        | Console::CTRL_LOGOFF_EVENT
+        | Console::CTRL_SHUTDOWN_EVENT => {
+            let window = EVENT_WINDOW.load(Ordering::Acquire);
+            if window.is_null() {
+                // The window is already gone, so Fenestra is shutting down anyway. Report
+                // the event as handled so Windows doesn't kill the process mid-cleanup.
+                return BOOL::from(true);
+            }
+            // SAFETY: `PostMessageW` only queues the message and touches no memory of
+            // ours. If the window was destroyed after the load above, the handle is stale
+            // and the call fails with an error instead of reaching another window.
+            if let Err(err) = unsafe {
+                PostMessageW(
+                    Some(HWND(window)),
+                    FENESTRA_APP,
+                    WPARAM(fdw_ctrl_type.try_into().unwrap_or(usize::MAX)),
+                    LPARAM(0),
+                )
+            } {
+                tracing::error!(err=%err,"failed to post the console control event to the event window (FUCK)");
+            }
+            BOOL::from(true)
+        }
+
+        _ => BOOL::from(false),
+    }
 }

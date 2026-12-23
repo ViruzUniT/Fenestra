@@ -47,9 +47,10 @@ fn main() -> Result<(), Box<dyn std::error::Error + Sync + Send>> {
     let shutdown_reason = event_window.run(window_handler);
     if let Err(err) = shutdown_reason {
         tracing::error!("Fenestra crashed. EXITING: {}", err);
+        return Err(err.into());
     }
-
     tracing::info!("Shutting down");
+
     Ok(())
 }
 

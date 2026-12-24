@@ -1,0 +1,47 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+permissions:
+  contents: read
+
+# A new push to a pull request cancels its outdated run. Runs on master always finish.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    name: Check and test
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # Version and components come from rust-toolchain.toml.
+      - name: Install Rust toolchain
+        run: rustup toolchain install --no-self-update
+
+      - name: Format
+        run: cargo fmt --all --check
+
+      # The later steps run even if an earlier check failed, so one run reports everything.
+      - name: Clippy
+        if: ${{ !cancelled() }}
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: Build
+        if: ${{ !cancelled() }}
+        run: cargo build --workspace --locked
+
+      - name: Test
+        if: ${{ !cancelled() }}
+        run: cargo test --workspace --locked

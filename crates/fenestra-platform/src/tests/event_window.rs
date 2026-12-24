@@ -58,6 +58,15 @@ fn query_end_session_and_unknown_messages_are_ignored() {
 }
 
 #[test]
+fn only_an_event_added_to_an_empty_queue_is_reported_as_first() {
+    assert!(queue_event(Event::DisplayChanged));
+    assert!(!queue_event(Event::DisplayChanged));
+
+    while next_event().is_some() {}
+    assert!(queue_event(Event::DisplayChanged));
+}
+
+#[test]
 fn queued_events_come_out_in_order() {
     queue_event(Event::DisplayChanged);
     queue_event(Event::CloseRequested);

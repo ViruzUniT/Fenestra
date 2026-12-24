@@ -15,15 +15,16 @@ use std::marker::PhantomData;
 use std::ptr;
 use std::sync::atomic::{AtomicPtr, Ordering};
 
+use fenestra_core::WindowId;
 use windows::{
     Win32::{
         Foundation::{GetLastError, HINSTANCE, HWND, LPARAM, LRESULT, WPARAM},
         System::{Console, LibraryLoader::GetModuleHandleW},
         UI::WindowsAndMessaging::{
-            CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW, MSG,
-            PostMessageW, RegisterClassExW, TranslateMessage, UnregisterClassW, WM_APP, WM_CLOSE,
-            WM_DISPLAYCHANGE, WM_ENDSESSION, WM_QUERYENDSESSION, WNDCLASSEXW, WS_EX_TOOLWINDOW,
-            WS_POPUP,
+            CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW,
+            KillTimer, MSG, PostMessageW, RegisterClassExW, SetTimer, TranslateMessage,
+            UnregisterClassW, WM_APP, WM_CLOSE, WM_DISPLAYCHANGE, WM_ENDSESSION,
+            WM_QUERYENDSESSION, WM_TIMER, WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_POPUP,
         },
     },
     core::{BOOL, PCWSTR, w},
@@ -40,6 +41,9 @@ pub(crate) const WM_FENESTRA_INTERRUPT: u32 = WM_APP + 1;
 /// Private message that carries no event and only makes `GetMessageW` in
 /// [`EventWindow::run`] return, so the loop drains the event queue. See [`wake_loop`].
 pub(crate) const WM_FENESTRA_WAKE: u32 = WM_APP + 2;
+
+/// Timer that stands in for [`WM_FENESTRA_WAKE`] when that message can't be posted.
+const WAKE_TIMER: usize = 1;
 
 /// Handle of the live event window, or null while there is none.
 ///
@@ -68,6 +72,11 @@ pub enum Event {
     /// Ctrl+C or Ctrl+Break in the console Fenestra was started from, or that console is
     /// being closed.
     Interrupted,
+    /// Another process created a window. It may be a control inside another window, and it
+    /// may already be gone again.
+    WindowCreated(WindowId),
+    /// A window of another process was destroyed.
+    WindowDestroyed(WindowId),
 }
 
 /// Why setting up or running the event window failed.
@@ -311,17 +320,36 @@ pub(crate) fn event_for_message(message: u32, wparam: WPARAM) -> Option<Event> {
     }
 }
 
-/// Adds an event to the end of this thread's queue.
-pub(crate) fn queue_event(event: Event) {
+/// Adds an event to the end of this thread's queue. Returns whether the queue was empty
+/// before.
+pub(crate) fn queue_event(event: Event) -> bool {
     // Neither call can fail in practice: the queue is only borrowed for a push or a pop,
     // with no Win32 call in between that could re-enter, and the window procedure doesn't
     // run during thread teardown. Both are still checked, because a panic here would
     // abort the process.
-    let _ = EVENTS.try_with(|events| {
-        if let Ok(mut events) = events.try_borrow_mut() {
+    EVENTS
+        .try_with(|events| {
+            let Ok(mut events) = events.try_borrow_mut() else {
+                return false;
+            };
             events.push_back(event);
-        }
-    });
+            events.len() == 1
+        })
+        .unwrap_or(false)
+}
+
+/// Adds an event to this thread's queue from a callback that Windows runs inside
+/// `GetMessageW`, and makes the loop pick it up.
+///
+/// Only the first event in the queue needs a wake-up, because the loop then takes all of
+/// them. One per event could fill the message queue if the WM thread falls behind.
+pub(crate) fn queue_event_and_wake(event: Event) {
+    let window = EVENT_WINDOW.load(Ordering::Acquire);
+    // Without an event window there is no loop to handle the event. Queuing it anyway would
+    // leave an event without a wake-up, and later ones rely on the first having had one.
+    if !window.is_null() && queue_event(event) {
+        wake_loop(HWND(window));
+    }
 }
 
 /// Takes the oldest event off this thread's queue.
@@ -354,6 +382,12 @@ unsafe extern "system" fn window_proc(
     if message == WM_QUERYENDSESSION {
         return LRESULT(1);
     }
+    // `GetMessageW` returned to deliver this, so the loop is awake and drains the queue next.
+    if message == WM_TIMER && wparam.0 == WAKE_TIMER {
+        // SAFETY: `window` is the live event window that set this timer.
+        let _ = unsafe { KillTimer(Some(window), WAKE_TIMER) };
+        return LRESULT(0);
+    }
     if let Some(event) = event_for_message(message, wparam) {
         // TODO(#4): WM_ENDSESSION can't wait in the queue, because Windows may end the
         // process as soon as this returns. Restore all cloaked windows right here.
@@ -369,15 +403,23 @@ unsafe extern "system" fn window_proc(
 
 /// Makes `GetMessageW` in [`EventWindow::run`] return, so the loop drains the event queue.
 ///
-/// Needed because sent messages such as `WM_DISPLAYCHANGE` and `WM_ENDSESSION` are handled
-/// inside `GetMessageW`, which only returns for posted messages. Waking after a posted
-/// message as well is harmless: the loop just finds the queue already empty.
+/// Needed because sent messages such as `WM_DISPLAYCHANGE` and `WM_ENDSESSION`, as well as
+/// `WinEvent` callbacks, are handled inside `GetMessageW`, which only returns for posted
+/// messages. Waking after a posted message as well is harmless: the loop just finds the
+/// queue already empty.
 fn wake_loop(window: HWND) {
-    // SAFETY: `PostMessageW` only queues a message for `window`, the event window whose
-    // procedure is running right now; no memory of ours is passed.
+    // SAFETY: `PostMessageW` only queues a message for `window`, this thread's event
+    // window; no memory of ours is passed.
     let posted = unsafe { PostMessageW(Some(window), WM_FENESTRA_WAKE, WPARAM(0), LPARAM(0)) };
     if let Err(error) = posted {
-        tracing::warn!(%error, "failed to wake the event loop; queued events wait for the next message");
+        tracing::warn!(%error, "failed to wake the event loop; retrying with a timer");
+        // A timer still works when the message queue is full, because Windows only creates
+        // its message once the loop asks for one.
+        // SAFETY: `window` is this thread's event window; no callback is passed.
+        if unsafe { SetTimer(Some(window), WAKE_TIMER, 0, None) } == 0 {
+            let error = windows::core::Error::from_thread();
+            tracing::error!(%error, "failed to set the wake timer; queued events wait for the next message");
+        }
     }
 }
 

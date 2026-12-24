@@ -1,10 +1,14 @@
 //! Fenestra's binary crate: startup, logging and shutdown of the Hyprland-inspired
 //! tiling window manager for Windows.
 
+use std::error::Error;
+
 use crate::logging::init_log;
+use fenestra_core::TrackedWindows;
 use fenestra_platform::{
     Event, EventWindow, InstanceLock, InstanceLockError,
     ShutdownReason::{self, CtrlC, Quit},
+    WindowEventHook, WindowTrackingError, is_top_level, top_level_windows,
 };
 
 mod logging;
@@ -39,14 +43,25 @@ fn main() -> Result<(), Box<dyn std::error::Error + Sync + Send>> {
     let event_window = match EventWindow::new() {
         Ok(event_window) => event_window,
         Err(err) => {
-            tracing::error!(error = %err, "failed to create event window");
+            tracing::error!(error = &err as &dyn Error, "failed to create event window");
             return Err(err.into());
         }
     };
     tracing::info!(version= %env!("CARGO_PKG_VERSION"), "Starting up");
-    let shutdown_reason = event_window.run(window_handler);
+
+    let (_window_event_hook, mut windows) = match start_window_tracking() {
+        Ok(tracking) => tracking,
+        Err(err) => {
+            tracing::error!(
+                error = &err as &dyn Error,
+                "failed to start window tracking"
+            );
+            return Err(err.into());
+        }
+    };
+    let shutdown_reason = event_window.run(|event| window_handler(event, &mut windows));
     if let Err(err) = shutdown_reason {
-        tracing::error!(error = %err,"event loop failed");
+        tracing::error!(error = &err as &dyn Error, "event loop failed");
         return Err(err.into());
     } else if let Ok(reason) = shutdown_reason {
         tracing::info!("Shutting down: {reason}");
@@ -55,12 +70,38 @@ fn main() -> Result<(), Box<dyn std::error::Error + Sync + Send>> {
     Ok(())
 }
 
-fn window_handler(event: Event) -> Option<ShutdownReason> {
+/// Starts watching for new and destroyed windows and collects the ones that already exist.
+fn start_window_tracking() -> Result<(WindowEventHook, TrackedWindows), WindowTrackingError> {
+    // The hook comes first: a window that appears or disappears during the enumeration is
+    // then corrected by its event, which the message loop handles afterwards.
+    let hook = WindowEventHook::new()?;
+    let mut windows = TrackedWindows::default();
+    let existing = top_level_windows()?;
+    tracing::info!(count = existing.len(), "tracking existing windows");
+    for id in existing {
+        windows.add(id);
+    }
+    Ok((hook, windows))
+}
+
+fn window_handler(event: Event, windows: &mut TrackedWindows) -> Option<ShutdownReason> {
     match event {
         Event::CloseRequested | Event::SessionEnding => Some(Quit),
         Event::Interrupted => Some(CtrlC),
         Event::DisplayChanged => {
             tracing::warn!("display changes are not currently supported");
+            None
+        }
+        Event::WindowCreated(id) => {
+            if is_top_level(id) && windows.add(id) {
+                tracing::debug!(window = ?id, "window added");
+            }
+            None
+        }
+        Event::WindowDestroyed(id) => {
+            if windows.remove(id) {
+                tracing::debug!(window = ?id, "window removed");
+            }
             None
         }
     }

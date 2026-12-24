@@ -17,3 +17,14 @@
 - crates/fenestra-platform/src/instance_lock.rs: single-instance mutex name is a bare "Fenestra" (no namespace prefix, collision-prone) → name it `Local\Fenestra-<fixed GUID>`; never `Global\`, which would stop other users and Remote Desktop sessions from running their own Fenestra
 - crates/fenestra-platform/src/instance_lock.rs: hand-rolled `CloseHandle` in `InstanceLock::drop` → use the `windows` crate's `Owned<HANDLE>`, which already closes on drop
 - crates/fenestra/src/main.rs: `init_log` runs before the instance lock, so a second launch prunes and appends to the running instance's log files → acceptable for now; revisit when log pruning or file naming changes
+- crates/fenestra-platform/src/event_window.rs: `EventWindowError` has hand-written `Display`/`Error` → derive with `thiserror` (§8), together with `InstanceLockError` once the dependency is approved
+- crates/fenestra-platform/src/instance_lock.rs: `InstanceLockError::Mutex` puts the cause in its `Display` and also returns it from `source()`, so it is printed twice when the error chain is reported → keep only `source()`, like `EventWindowError`
+- crates/fenestra-platform/src/event_window.rs: `EventWindow` is `!Send` only because `HWND` happens to hold a raw pointer → add an explicit `PhantomData<*const ()>` marker so the "WM thread only" guarantee doesn't depend on a `windows` crate detail
+- crates/fenestra-platform/src/event_window.rs: when the message loop comes back, other threads (the hook thread) need a way to wake it → a `Send` proxy that pushes onto the mpsc channel and posts a `WM_APP` wake message to the event window
+- crates/fenestra-platform/src/event_window.rs: the hidden "Fenestra" window is a real top-level window → window enumeration and WinEvent handling must skip it by HWND once window management lands (#4 and later)
+- crates/fenestra-platform/src/event_window.rs: `cbSize` is computed at runtime with `try_from(..).unwrap_or(u32::MAX)`, which would silently pass a wrong size → a `const` computed once with a compile-time check
+- crates/fenestra-platform/src/event_window.rs: the platform type is named `Event`, the same name §7 gives the WM's channel enum → rename it (e.g. `SystemEvent`) before the WM-level `Event` exists
+- CLAUDE.md: points to `docs/status.md` and `docs/architecture.md`, which don't exist → create them or drop the references
+- crates/fenestra-platform/src/event_window.rs: `ctrl_handler` matches `CTRL_LOGOFF_EVENT`/`CTRL_SHUTDOWN_EVENT`, which never reach a process that owns a window (it gets `WM_ENDSESSION`) → drop those arms
+- crates/fenestra/src/main.rs: "Shutting down" doesn't say why → log the `ShutdownReason` as a structured field
+- crates/fenestra-platform/src/event_window.rs: `Drop` wraps the handler-removal error in `setup_error` only to log it → log the `windows` error directly

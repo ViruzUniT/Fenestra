@@ -4,7 +4,7 @@
 use crate::logging::init_log;
 use fenestra_platform::{
     Event, EventWindow, InstanceLock, InstanceLockError,
-    ShutdownReason::{self, Quit},
+    ShutdownReason::{self, CtrlC, Quit},
 };
 
 mod logging;
@@ -46,10 +46,11 @@ fn main() -> Result<(), Box<dyn std::error::Error + Sync + Send>> {
     tracing::info!(version= %env!("CARGO_PKG_VERSION"), "Starting up");
     let shutdown_reason = event_window.run(window_handler);
     if let Err(err) = shutdown_reason {
-        tracing::error!("Fenestra crashed. EXITING: {}", err);
+        tracing::error!(error = %err,"event loop failed");
         return Err(err.into());
+    } else if let Ok(reason) = shutdown_reason {
+        tracing::info!("Shutting down: {reason}");
     }
-    tracing::info!("Shutting down");
 
     Ok(())
 }
@@ -57,6 +58,7 @@ fn main() -> Result<(), Box<dyn std::error::Error + Sync + Send>> {
 fn window_handler(event: Event) -> Option<ShutdownReason> {
     match event {
         Event::CloseRequested | Event::SessionEnding => Some(Quit),
+        Event::Interrupted => Some(CtrlC),
         Event::DisplayChanged => {
             tracing::warn!("display changes are not currently supported");
             None

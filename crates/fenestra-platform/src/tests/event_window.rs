@@ -5,7 +5,23 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_CLOSE, WM_DISPLAYCHANGE, WM_ENDSESSION, WM_QUERYENDSESSION,
 };
 
-use crate::event_window::{Event, event_for_message, next_event, queue_event};
+use crate::event_window::{
+    Event, WM_FENESTRA_INTERRUPT, WM_FENESTRA_WAKE, event_for_message, next_event, queue_event,
+};
+
+#[test]
+fn interrupt_message_becomes_interrupted() {
+    assert_eq!(
+        event_for_message(WM_FENESTRA_INTERRUPT, WPARAM(0)),
+        Some(Event::Interrupted)
+    );
+}
+
+#[test]
+fn wake_message_carries_no_event() {
+    assert_eq!(event_for_message(WM_FENESTRA_WAKE, WPARAM(0)), None);
+}
+
 #[test]
 fn close_message_becomes_close_requested() {
     assert_eq!(

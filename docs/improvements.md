@@ -27,3 +27,4 @@
 - CLAUDE.md: points to `docs/status.md` and `docs/architecture.md`, which don't exist → create them or drop the references
 - crates/fenestra-platform/src/event_window.rs: `ctrl_handler` matches `CTRL_LOGOFF_EVENT`/`CTRL_SHUTDOWN_EVENT`, which never reach a process that owns a window (it gets `WM_ENDSESSION`) → drop those arms
 - crates/fenestra/src/main.rs: "Shutting down" doesn't say why → log the `ShutdownReason` as a structured field
+- crates/fenestra-platform/src/event_window.rs: `Drop` wraps the handler-removal error in `setup_error` only to log it → log the `windows` error directly

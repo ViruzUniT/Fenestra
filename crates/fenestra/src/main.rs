@@ -5,6 +5,7 @@ use crate::logging::init_log;
 use fenestra_platform::{
     Event, EventWindow, InstanceLock, InstanceLockError,
     ShutdownReason::{self, CtrlC, Quit},
+    set_dpi_awareness,
 };
 
 mod logging;
@@ -32,6 +33,12 @@ fn main() -> Result<(), Box<dyn std::error::Error + Sync + Send>> {
             return Err(err.into());
         }
     };
+
+    tracing::trace!("setting the dpi awareness");
+    if let Err(err) = set_dpi_awareness() {
+        tracing::error!(error = %err, "failed to create event window");
+        return Err(err.into());
+    }
 
     // Declared after the lock so it drops first: the window goes away before the lock is
     // released.

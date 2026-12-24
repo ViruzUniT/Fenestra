@@ -47,6 +47,7 @@ version = "0.0.1"
 name = "fenestra-platform"
 version = "0.0.1"
 dependencies = [
+ "fenestra-core",
  "tracing",
  "windows",
 ]

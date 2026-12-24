@@ -1,10 +1,15 @@
 //! Fenestra's platform layer: every Win32 call and all `unsafe` code live here,
 //! behind safe wrappers that the rest of Fenestra uses.
 
-pub use crate::event_window::{Event, EventWindow, EventWindowError, ShutdownReason};
+pub use crate::error::WindowsError;
+pub use crate::event_window::{Event, EventWindow, ShutdownReason};
 pub use crate::instance_lock::{InstanceLock, InstanceLockError};
+pub use crate::monitor::set_dpi_awareness;
 
+mod error;
 mod event_window;
 mod instance_lock;
+mod monitor;
+
 #[cfg(test)]
 mod tests;

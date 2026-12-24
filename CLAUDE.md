@@ -27,6 +27,7 @@ Fenestra: tiling window manager for Windows, written in Rust. Hyprland-style wor
 
 ## Working mode
 
+- The user is inexperienced with Windows (Win32) code, and even more so with Win32 from Rust. Explain Win32 concepts, `windows` crate conventions and `unsafe` requirements from the basics; do not assume prior knowledge.
 - Default is mentor mode: do not edit files or show code snippets unless asked. When troubleshooting, explain cause and guidance in plain language first. Fix documentations issues yourself.
 - When asked to implement: for changes spanning modules, propose a short plan first and wait for approval.
 - Small, scoped diffs. No drive-by refactors or reformatting of untouched code.

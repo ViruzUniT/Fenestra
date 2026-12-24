@@ -29,6 +29,9 @@ use windows::{
     core::{BOOL, PCWSTR, w},
 };
 
+use crate::WindowsError;
+use crate::error::setup_error;
+
 /// Window class of the hidden event window.
 const CLASS_NAME: PCWSTR = w!("FenestraEventWindow");
 
@@ -68,31 +71,6 @@ pub enum Event {
     /// Ctrl+C or Ctrl+Break in the console Fenestra was started from, or that console is
     /// being closed.
     Interrupted,
-}
-
-/// Why setting up or running the event window failed.
-#[derive(Debug)]
-pub struct EventWindowError {
-    /// What was being set up.
-    step: &'static str,
-    /// The underlying Win32 error.
-    source: windows::core::Error,
-}
-
-impl fmt::Display for EventWindowError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "failed to {}", self.step)
-    }
-}
-
-impl std::error::Error for EventWindowError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        Some(&self.source)
-    }
-}
-
-fn setup_error(step: &'static str) -> impl FnOnce(windows::core::Error) -> EventWindowError {
-    move |source| EventWindowError { step, source }
 }
 
 /// The hidden event window.
@@ -143,7 +121,7 @@ impl EventWindow {
     /// [`EventWindowError`] if getting the module handle, registering the class, creating
     /// the window or installing the console control handler fails, for example because an
     /// event window already exists in this process. Everything set up so far is undone.
-    pub fn new() -> Result<Self, EventWindowError> {
+    pub fn new() -> Result<Self, WindowsError> {
         // From here on, `Drop` undoes whatever has been set up if a later step fails.
         let mut event_window = Self {
             instance: HINSTANCE::default(),
@@ -223,7 +201,7 @@ impl EventWindow {
     pub fn run<F: FnMut(Event) -> Option<ShutdownReason>>(
         self,
         mut handler: F,
-    ) -> Result<ShutdownReason, EventWindowError> {
+    ) -> Result<ShutdownReason, WindowsError> {
         let mut msg = MSG {
             ..Default::default()
         };

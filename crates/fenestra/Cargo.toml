@@ -8,6 +8,7 @@ tracing.workspace = true
 tracing-appender = "0.2.5"
 tracing-subscriber = "0.3.23"
 fenestra-platform = {path = "../fenestra-platform"}
+fenestra-core = { path = "../fenestra-core"}
 
 [lints]
 workspace = true

@@ -1,11 +1,11 @@
-//! Error format for windows errors
+//! The error type for failed Win32 operations.
 
 use std::fmt;
 
-/// Why setting up or running the event window failed.
+/// A Win32 operation that failed, and why.
 #[derive(Debug)]
 pub struct WindowsError {
-    /// What was being set up.
+    /// What was being done, worded to follow "failed to".
     step: &'static str,
     /// The underlying Win32 error.
     source: windows::core::Error,
@@ -23,6 +23,10 @@ impl std::error::Error for WindowsError {
     }
 }
 
+/// Returns a function for `map_err` that turns a Win32 error into a [`WindowsError`].
+///
+/// `step` says what was being done. It must read well after "failed to", which
+/// [`WindowsError`] puts in front of it.
 pub(crate) fn setup_error(step: &'static str) -> impl FnOnce(windows::core::Error) -> WindowsError {
     move |source| WindowsError { step, source }
 }

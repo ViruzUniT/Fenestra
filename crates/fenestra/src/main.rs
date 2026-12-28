@@ -2,10 +2,11 @@
 //! tiling window manager for Windows.
 
 use crate::logging::init_log;
+use fenestra_core::MONITOR_UPDATE_REQUIRED;
 use fenestra_platform::{
     Event, EventWindow, InstanceLock, InstanceLockError,
     ShutdownReason::{self, CtrlC, Quit},
-    set_dpi_awareness,
+    get_monitors, set_dpi_awareness,
 };
 
 mod logging;
@@ -40,6 +41,14 @@ fn main() -> Result<(), Box<dyn std::error::Error + Sync + Send>> {
         return Err(err.into());
     }
 
+    let monitors = match get_monitors() {
+        Ok(monitors) => monitors,
+        Err(err) => {
+            tracing::error!(error = %err, "failed to get the monitors");
+            return Err(err.into());
+        }
+    };
+
     // Declared after the lock so it drops first: the window goes away before the lock is
     // released.
     tracing::trace!("creating event window");
@@ -51,7 +60,7 @@ fn main() -> Result<(), Box<dyn std::error::Error + Sync + Send>> {
         }
     };
     tracing::info!(version= %env!("CARGO_PKG_VERSION"), "Starting up");
-    let shutdown_reason = event_window.run(window_handler);
+    let shutdown_reason = event_window.run(monitors, window_handler);
     if let Err(err) = shutdown_reason {
         tracing::error!(error = %err,"event loop failed");
         return Err(err.into());
@@ -67,7 +76,7 @@ fn window_handler(event: Event) -> Option<ShutdownReason> {
         Event::CloseRequested | Event::SessionEnding => Some(Quit),
         Event::Interrupted => Some(CtrlC),
         Event::DisplayChanged => {
-            tracing::warn!("display changes are not currently supported");
+            MONITOR_UPDATE_REQUIRED.store(true, std::sync::atomic::Ordering::Relaxed);
             None
         }
     }

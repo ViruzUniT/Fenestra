@@ -4,7 +4,7 @@
 pub use crate::error::WindowsError;
 pub use crate::event_window::{Event, EventWindow, ShutdownReason};
 pub use crate::instance_lock::{InstanceLock, InstanceLockError};
-pub use crate::monitor::set_dpi_awareness;
+pub use crate::monitor::{get_monitors, set_dpi_awareness};
 
 mod error;
 mod event_window;

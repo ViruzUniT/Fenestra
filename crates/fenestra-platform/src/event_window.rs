@@ -15,6 +15,8 @@ use std::marker::PhantomData;
 use std::ptr;
 use std::sync::atomic::{AtomicPtr, Ordering};
 
+use fenestra_core::{MONITOR_UPDATE_REQUIRED, Monitor};
+use windows::Win32::UI::WindowsAndMessaging::{SPI_SETWORKAREA, WM_SETTINGCHANGE};
 use windows::{
     Win32::{
         Foundation::{GetLastError, HINSTANCE, HWND, LPARAM, LRESULT, WPARAM},
@@ -29,8 +31,8 @@ use windows::{
     core::{BOOL, PCWSTR, w},
 };
 
-use crate::WindowsError;
 use crate::error::setup_error;
+use crate::{WindowsError, get_monitors};
 
 /// Window class of the hidden event window.
 const CLASS_NAME: PCWSTR = w!("FenestraEventWindow");
@@ -63,7 +65,7 @@ thread_local! {
 pub enum Event {
     /// Something asked Fenestra to close, for example `taskkill` without `/F`.
     CloseRequested,
-    /// A monitor was added or removed, or a display's resolution changed.
+    /// A monitor was added or removed, or a display's resolution or work area changed.
     DisplayChanged,
     /// The user is signing out or Windows is shutting down. Windows may end the process
     /// soon after this, so cleanup can't wait.
@@ -118,7 +120,7 @@ impl EventWindow {
     ///
     /// # Errors
     ///
-    /// [`EventWindowError`] if getting the module handle, registering the class, creating
+    /// [`WindowsError`] if getting the module handle, registering the class, creating
     /// the window or installing the console control handler fails, for example because an
     /// event window already exists in this process. Everything set up so far is undone.
     pub fn new() -> Result<Self, WindowsError> {
@@ -197,9 +199,10 @@ impl EventWindow {
     ///
     /// # Errors
     ///
-    /// [`EventWindowError`] if reading the message queue fails.
+    /// [`WindowsError`] if reading the message queue fails.
     pub fn run<F: FnMut(Event) -> Option<ShutdownReason>>(
         self,
+        mut monitors: Vec<Monitor>,
         mut handler: F,
     ) -> Result<ShutdownReason, WindowsError> {
         let mut msg = MSG {
@@ -230,6 +233,15 @@ impl EventWindow {
             while let Some(event) = next_event() {
                 if let Some(reason) = handler(event) {
                     return Ok(reason);
+                }
+                if MONITOR_UPDATE_REQUIRED.load(Ordering::Relaxed) {
+                    match get_monitors() {
+                        Ok(res) => {
+                            MONITOR_UPDATE_REQUIRED.store(false, Ordering::Relaxed);
+                            monitors = res;
+                        }
+                        Err(err) => tracing::warn!(error = %err, "failed to get the monitors"),
+                    }
                 }
             }
         }
@@ -282,6 +294,7 @@ pub(crate) fn event_for_message(message: u32, wparam: WPARAM) -> Option<Event> {
     match message {
         WM_CLOSE => Some(Event::CloseRequested),
         WM_DISPLAYCHANGE => Some(Event::DisplayChanged),
+        WM_SETTINGCHANGE if wparam.0 == SPI_SETWORKAREA.0 as usize => Some(Event::DisplayChanged),
         // `wparam` is 0 when the session end was cancelled.
         WM_ENDSESSION if wparam.0 != 0 => Some(Event::SessionEnding),
         WM_FENESTRA_INTERRUPT => Some(Event::Interrupted),

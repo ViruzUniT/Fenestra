@@ -2,7 +2,8 @@
 
 use windows::Win32::Foundation::WPARAM;
 use windows::Win32::UI::WindowsAndMessaging::{
-    WM_CLOSE, WM_DISPLAYCHANGE, WM_ENDSESSION, WM_QUERYENDSESSION,
+    SPI_SETMOUSESPEED, SPI_SETWORKAREA, WM_CLOSE, WM_DISPLAYCHANGE, WM_ENDSESSION,
+    WM_QUERYENDSESSION, WM_SETTINGCHANGE,
 };
 
 use crate::event_window::{
@@ -35,6 +36,23 @@ fn display_change_becomes_display_changed() {
     assert_eq!(
         event_for_message(WM_DISPLAYCHANGE, WPARAM(0)),
         Some(Event::DisplayChanged)
+    );
+}
+
+#[test]
+fn work_area_change_becomes_display_changed() {
+    assert_eq!(
+        event_for_message(WM_SETTINGCHANGE, WPARAM(SPI_SETWORKAREA.0 as usize)),
+        Some(Event::DisplayChanged)
+    );
+}
+
+#[test]
+fn unrelated_setting_changes_are_ignored() {
+    assert_eq!(event_for_message(WM_SETTINGCHANGE, WPARAM(0)), None);
+    assert_eq!(
+        event_for_message(WM_SETTINGCHANGE, WPARAM(SPI_SETMOUSESPEED.0 as usize)),
+        None
     );
 }
 

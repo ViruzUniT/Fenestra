@@ -4,8 +4,9 @@ use std::ptr;
 
 use windows::Win32::Foundation::{LPARAM, RECT};
 use windows::Win32::Graphics::Gdi::{HDC, HMONITOR};
+use windows::Win32::UI::WindowsAndMessaging::MONITORINFOF_PRIMARY;
 
-use crate::monitor::{RectWrapper, add_window_to_list};
+use crate::monitor::{RectWrapper, add_window_to_list, is_primary_monitor};
 
 /// Converts a Win32 rect and returns the result as `(x, y, w, h)`.
 fn convert(left: i32, top: i32, right: i32, bottom: i32) -> (i32, i32, i32, i32) {
@@ -56,4 +57,13 @@ fn enum_callback_collects_every_monitor_in_order_and_continues() {
     }
 
     assert_eq!(monitors, [first, second]);
+}
+
+#[test]
+fn is_monitor_primary() {
+    assert!(is_primary_monitor(MONITORINFOF_PRIMARY));
+}
+#[test]
+fn is_monitor_not_primary() {
+    assert!(!is_primary_monitor(0));
 }

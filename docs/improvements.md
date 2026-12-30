@@ -17,11 +17,9 @@
 - crates/fenestra-platform/src/instance_lock.rs: hand-rolled `CloseHandle` in `InstanceLock::drop` → use the `windows` crate's `Owned<HANDLE>`, which already closes on drop
 - crates/fenestra/src/main.rs: `init_log` runs before the instance lock, so a second launch prunes and appends to the running instance's log files → acceptable for now; revisit when log pruning or file naming changes
 - crates/fenestra-platform/src/error.rs: `WindowsError` has hand-written `Display`/`Error` → derive with `thiserror` (§8), together with `InstanceLockError` once the dependency is approved
-- crates/fenestra-platform/src/instance_lock.rs: `InstanceLockError::Mutex` puts the cause in its `Display` and also returns it from `source()`, so it is printed twice when the error chain is reported → keep only `source()`, like `WindowsError`
-- crates/fenestra-platform/src/event_window.rs: `EventWindow` is `!Send` only because `HWND` happens to hold a raw pointer → add an explicit `PhantomData<*const ()>` marker so the "WM thread only" guarantee doesn't depend on a `windows` crate detail
+- crates/fenestra-platform/src/{instance_lock,error}.rs: `InstanceLockError::Mutex` and `WindowsError` put the cause in their `Display` and also return it from `source()`, so it is printed twice when the error chain is reported → pick one: keep only `source()` and have the binary log the whole chain
 - crates/fenestra-platform/src/event_window.rs: when the message loop comes back, other threads (the hook thread) need a way to wake it → a `Send` proxy that pushes onto the mpsc channel and posts a `WM_APP` wake message to the event window
 - crates/fenestra-platform/src/event_window.rs: the hidden "Fenestra" window is a real top-level window → window enumeration and WinEvent handling must skip it by HWND once window management lands (#4 and later)
-- crates/fenestra-platform/src/event_window.rs: `cbSize` is computed at runtime with `try_from(..).unwrap_or(u32::MAX)`, which would silently pass a wrong size → a `const` computed once with a compile-time check
 - crates/fenestra-platform/src/event_window.rs: the platform type is named `Event`, the same name §7 gives the WM's channel enum → rename it (e.g. `SystemEvent`) before the WM-level `Event` exists
 - CLAUDE.md: points to `docs/status.md` and `docs/architecture.md`, which don't exist → create them or drop the references
 - crates/fenestra-platform/src/event_window.rs: `ctrl_handler` matches `CTRL_LOGOFF_EVENT`/`CTRL_SHUTDOWN_EVENT`, which never reach a process that owns a window (it gets `WM_ENDSESSION`) → drop those arms
@@ -29,4 +27,6 @@
 - crates/fenestra-platform/src/event_window.rs: `Drop` wraps the handler-removal error in `setup_error` only to log it → log the `windows` error directly
 - crates/fenestra-platform/src/monitor.rs: `RectWrapper` exists only to allow a `From` impl → a small `rect_from_win32(RECT) -> Rect` function
 - crates/fenestra-platform/src/monitor.rs: `add_window_to_list` collects monitors, not windows → rename it (e.g. `collect_monitor`)
-- crates/fenestra-core/src/monitor.rs: `MonitorId` comes from `HMONITOR`, which can change when a monitor reconnects → add a stable identity (device path) before M6, so workspaces can return to their monitor
+- crates/fenestra-platform/src/monitor.rs: `struct_size` has nothing to do with monitors but `event_window.rs` imports it from there → move it to its own small module (§3, one concept per module)
+- crates/fenestra-platform/src/monitor.rs: `set_dpi_awareness` throws away the error it gets and reads `GetLastError` again → `.map_err(setup_error("set dpi awareness"))` on the result
+- crates/fenestra/src/main.rs: the monitor list is logged as one long line without a message, in two places → one small function that logs a line per monitor with separate fields and a message like "monitor found" (§10)

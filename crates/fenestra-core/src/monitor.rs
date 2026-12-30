@@ -1,10 +1,5 @@
 //! Monitor data: where each monitor is, how much of it is usable and how it is scaled.
 
-use std::sync::atomic::AtomicBool;
-
-/// Set when the monitors changed and have to be read again.
-pub static MONITOR_UPDATE_REQUIRED: AtomicBool = AtomicBool::new(false);
-
 /// A rectangle in physical pixels, in the coordinate space all monitors share.
 ///
 /// The primary monitor's top-left corner is (0, 0), so positions can be negative.
@@ -21,9 +16,9 @@ pub struct Rect {
 }
 
 /// Identifies a monitor while it stays connected. Not stable: a monitor can get a different
-/// ID after it is reconnected.
-#[derive(Debug)]
-pub struct MonitorId(pub *mut core::ffi::c_void);
+/// ID after it is reconnected. See [`Monitor::device_path`] for that.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct MonitorId(pub isize);
 
 /// A connected monitor.
 #[derive(Debug)]
@@ -36,7 +31,9 @@ pub struct Monitor {
     pub work_area: Rect,
     /// Effective DPI: 96 is 100% scaling, 144 is 150%.
     pub dpi: u32,
-    /// The device name (for example `\\.\DISPLAY1`) as null-terminated UTF-16. Despite the
-    /// field's name, this doesn't say whether the monitor is the primary one.
-    pub primary_flag: [u16; 32],
+    /// Whether this is the primary monitor, the one whose top-left corner is (0, 0).
+    pub is_primary: bool,
+    /// The monitor's device path, which normally stays the same when it is reconnected. Use it
+    /// to recognize the monitor again. `None` if Windows didn't provide one.
+    pub device_path: Option<String>,
 }

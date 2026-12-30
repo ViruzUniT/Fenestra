@@ -15,7 +15,6 @@ use std::marker::PhantomData;
 use std::ptr;
 use std::sync::atomic::{AtomicPtr, Ordering};
 
-use fenestra_core::{MONITOR_UPDATE_REQUIRED, Monitor};
 use windows::Win32::UI::WindowsAndMessaging::{SPI_SETWORKAREA, WM_SETTINGCHANGE};
 use windows::{
     Win32::{
@@ -31,8 +30,9 @@ use windows::{
     core::{BOOL, PCWSTR, w},
 };
 
+use crate::WindowsError;
 use crate::error::setup_error;
-use crate::{WindowsError, get_monitors};
+use crate::monitor::struct_size;
 
 /// Window class of the hidden event window.
 const CLASS_NAME: PCWSTR = w!("FenestraEventWindow");
@@ -140,7 +140,7 @@ impl EventWindow {
         event_window.instance = HINSTANCE::from(module);
 
         let wnd_class = WNDCLASSEXW {
-            cbSize: u32::try_from(size_of::<WNDCLASSEXW>()).unwrap_or(u32::MAX),
+            cbSize: const { struct_size::<WNDCLASSEXW>() },
             lpfnWndProc: Some(window_proc),
             hInstance: event_window.instance,
             lpszClassName: CLASS_NAME,
@@ -202,7 +202,6 @@ impl EventWindow {
     /// [`WindowsError`] if reading the message queue fails.
     pub fn run<F: FnMut(Event) -> Option<ShutdownReason>>(
         self,
-        mut monitors: Vec<Monitor>,
         mut handler: F,
     ) -> Result<ShutdownReason, WindowsError> {
         let mut msg = MSG {
@@ -233,15 +232,6 @@ impl EventWindow {
             while let Some(event) = next_event() {
                 if let Some(reason) = handler(event) {
                     return Ok(reason);
-                }
-                if MONITOR_UPDATE_REQUIRED.load(Ordering::Relaxed) {
-                    match get_monitors() {
-                        Ok(res) => {
-                            MONITOR_UPDATE_REQUIRED.store(false, Ordering::Relaxed);
-                            monitors = res;
-                        }
-                        Err(err) => tracing::warn!(error = %err, "failed to get the monitors"),
-                    }
                 }
             }
         }

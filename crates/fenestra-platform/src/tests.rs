@@ -4,3 +4,4 @@
 
 mod event_window;
 mod monitor;
+mod monitor_config;

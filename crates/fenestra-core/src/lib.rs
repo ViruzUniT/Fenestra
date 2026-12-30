@@ -2,5 +2,5 @@
 
 #![forbid(unsafe_code)]
 
-pub use crate::monitor::{MONITOR_UPDATE_REQUIRED, Monitor, MonitorId, Rect};
+pub use crate::monitor::{Monitor, MonitorId, Rect};
 mod monitor;

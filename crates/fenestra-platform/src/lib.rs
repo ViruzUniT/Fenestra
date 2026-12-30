@@ -10,6 +10,7 @@ mod error;
 mod event_window;
 mod instance_lock;
 mod monitor;
+mod monitor_config;
 
 #[cfg(test)]
 mod tests;

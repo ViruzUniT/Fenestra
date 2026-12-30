@@ -1,19 +1,28 @@
 //! Monitor detection: lists the connected monitors with their work areas and DPI.
 
+use std::collections::HashMap;
+
 use fenestra_core::{Monitor, MonitorId, Rect};
 use windows::{
     Win32::{
-        Foundation::{GetLastError, LPARAM, RECT, WIN32_ERROR},
+        Foundation::{GetLastError, LPARAM, RECT},
         Graphics::Gdi::{EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFOEXW},
-        UI::HiDpi::{
-            DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForMonitor, MDT_EFFECTIVE_DPI,
-            SetProcessDpiAwarenessContext,
+        UI::{
+            HiDpi::{
+                DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForMonitor, MDT_EFFECTIVE_DPI,
+                SetProcessDpiAwarenessContext,
+            },
+            WindowsAndMessaging::MONITORINFOF_PRIMARY,
         },
     },
     core::BOOL,
 };
 
-use crate::{WindowsError, error::setup_error};
+use crate::{
+    WindowsError,
+    error::setup_error,
+    monitor_config::{create_monitor_table, wide_to_string},
+};
 
 /// Makes this process Per-Monitor DPI Aware v2, so Windows reports real physical pixels
 /// instead of scaled coordinates.
@@ -42,7 +51,7 @@ pub fn set_dpi_awareness() -> Result<(), WindowsError> {
 ///
 /// A monitor whose details can't be read, usually because it was just disconnected, is left
 /// out. Call [`set_dpi_awareness`] first, otherwise the coordinates and DPI are not the real
-/// ones.
+/// ones. The returned list can be empty.
 ///
 /// # Errors
 ///
@@ -54,32 +63,35 @@ pub fn get_monitors() -> Result<Vec<Monitor>, WindowsError> {
     // SAFETY: `add_window_to_list` has the signature Windows expects and only runs during
     // this call. The `LPARAM` holds the address of `monitor_ids`, a live `Vec<HMONITOR>` that
     // outlives the call and that nothing else accesses meanwhile.
-    if !bool::from(!unsafe {
+    unsafe {
         EnumDisplayMonitors(
             None,
             None,
             Some(add_window_to_list),
             LPARAM(&raw mut monitor_ids as isize),
         )
-    }) {
-        // SAFETY: `GetLastError` has no preconditions and only reads this thread's last-error
-        // value.
-        return Err(setup_error("couldnt get monitors")(unsafe {
-            GetLastError().into()
-        }));
     }
+    .ok()
+    .map_err(setup_error("list the monitors"))?;
+
+    // Tiling works without the device paths, so a failure here doesn't lose any monitors.
+    let mut device_paths = create_monitor_table().unwrap_or_else(|err| {
+        tracing::warn!(error = %err, "failed to read the device paths of the monitors");
+        HashMap::new()
+    });
 
     for monitor_id in monitor_ids {
         let mut monitor_info = MONITORINFOEXW {
             ..Default::default()
         };
-        monitor_info.monitorInfo.cbSize =
-            u32::try_from(size_of::<MONITORINFOEXW>()).unwrap_or(u32::MAX);
-        // SAFETY: `monitor_info` is a writable `MONITORINFOEXW` that outlives the call. The
-        // pointer covers the whole struct and `cbSize` holds its size, so Windows stays inside
-        // it. A stale handle only makes the call fail.
-        if !unsafe { GetMonitorInfoW(monitor_id, (&raw mut monitor_info).cast()).into() } {
-            tracing::warn!("get info for monitor: {:?}, skipping monitor", monitor_id);
+        monitor_info.monitorInfo.cbSize = const { struct_size::<MONITORINFOEXW>() };
+        if let Err(err) =
+            // SAFETY: `monitor_info` is a writable `MONITORINFOEXW` that outlives the call. The
+            // pointer covers the whole struct and `cbSize` holds its size, so Windows stays inside
+            // it. A stale handle only makes the call fail.
+            unsafe { GetMonitorInfoW(monitor_id, (&raw mut monitor_info).cast()) }.ok()
+        {
+            tracing::warn!(error = %err, monitor = ?monitor_id,"failed to get info for monitor, skipping it");
             continue;
         }
 
@@ -93,16 +105,17 @@ pub fn get_monitors() -> Result<Vec<Monitor>, WindowsError> {
                 GetDpiForMonitor(monitor_id, MDT_EFFECTIVE_DPI, &raw mut x, &raw mut y)
             }
         {
-            tracing::warn!(error = %err,"get dpi for monitor {:?}, skipping monitor", monitor_id);
+            tracing::warn!(error = %err, monitor = ?monitor_id, "failed to get dpi for monitor, skipping it");
             continue;
         }
 
         monitors.push(Monitor {
-            id: MonitorId(monitor_id.0),
+            id: MonitorId(monitor_id.0 as isize),
             rect: RectWrapper::from(monitor_info.monitorInfo.rcMonitor).0,
             work_area: RectWrapper::from(monitor_info.monitorInfo.rcWork).0,
             dpi: x,
-            primary_flag: monitor_info.szDevice,
+            is_primary: is_primary_monitor(monitor_info.monitorInfo.dwFlags),
+            device_path: device_paths.remove(&wide_to_string(&monitor_info.szDevice)),
         });
     }
 
@@ -142,4 +155,26 @@ pub(crate) unsafe extern "system" fn add_window_to_list(
     let monitors = unsafe { &mut *monitors };
     monitors.push(hmonitor);
     BOOL::from(true)
+}
+
+/// Size of `T` in bytes as a `u32`, for the size fields of Win32 structs such as `cbSize`.
+///
+/// Always call it in a `const` block: a size that doesn't fit then stops the build. Outside
+/// one, the check would panic at runtime instead.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "the assert above the cast rules out sizes that don't fit in a u32"
+)]
+pub(crate) const fn struct_size<T>() -> u32 {
+    let size = size_of::<T>();
+    assert!(
+        size <= u32::MAX as usize,
+        "The given type size is bigger than the max of u32"
+    );
+    size as u32
+}
+
+/// Whether the flags from `MONITORINFO::dwFlags` mark the primary monitor.
+pub(crate) fn is_primary_monitor(val: u32) -> bool {
+    val & MONITORINFOF_PRIMARY != 0
 }

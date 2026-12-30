@@ -13,7 +13,7 @@ pub struct WindowsError {
 
 impl fmt::Display for WindowsError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "failed to {}", self.step)
+        write!(f, "failed to {}, windows error: {}", self.step, self.source)
     }
 }
 

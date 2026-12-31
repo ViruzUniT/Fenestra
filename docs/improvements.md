@@ -19,12 +19,13 @@
 - crates/fenestra-platform/src/error.rs: `WindowsError` has hand-written `Display`/`Error` → derive with `thiserror` (§8), together with `InstanceLockError` once the dependency is approved
 - crates/fenestra-platform/src/{instance_lock,error}.rs: `InstanceLockError::Mutex` and `WindowsError` put the cause in their `Display` and also return it from `source()`, so it is printed twice when the error chain is reported → pick one: keep only `source()` and have the binary log the whole chain
 - crates/fenestra-platform/src/event_window.rs: when the message loop comes back, other threads (the hook thread) need a way to wake it → a `Send` proxy that pushes onto the mpsc channel and posts a `WM_APP` wake message to the event window
-- crates/fenestra-platform/src/event_window.rs: the hidden "Fenestra" window is a real top-level window → window enumeration and WinEvent handling must skip it by HWND once window management lands (#4 and later)
 - crates/fenestra-platform/src/event_window.rs: the platform type is named `Event`, the same name §7 gives the WM's channel enum → rename it (e.g. `SystemEvent`) before the WM-level `Event` exists
 - CLAUDE.md: points to `docs/status.md` and `docs/architecture.md`, which don't exist → create them or drop the references
 - crates/fenestra-platform/src/event_window.rs: `ctrl_handler` matches `CTRL_LOGOFF_EVENT`/`CTRL_SHUTDOWN_EVENT`, which never reach a process that owns a window (it gets `WM_ENDSESSION`) → drop those arms
 - crates/fenestra/src/main.rs: "Shutting down" doesn't say why → log the `ShutdownReason` as a structured field
 - crates/fenestra-platform/src/event_window.rs: `Drop` wraps the handler-removal error in `setup_error` only to log it → log the `windows` error directly
+- crates/fenestra-platform/src/top_level_windows.rs: only the docs say that `WindowEventHooks::new` must run on the event window's thread; on another thread its events are silently lost → take a `&EventWindow`, which is `!Sync`, so the compiler enforces it
+- crates/fenestra-platform/src/top_level_windows.rs: if the WM thread stalls while roughly 10,000 window events pile up, Windows drops the newest ones without telling Fenestra, so windows go missing or stay listed → enumerate again after a long stall if this happens in practice
 - crates/fenestra-platform/src/monitor.rs: `RectWrapper` exists only to allow a `From` impl → a small `rect_from_win32(RECT) -> Rect` function
 - crates/fenestra-platform/src/monitor.rs: `add_window_to_list` collects monitors, not windows → rename it (e.g. `collect_monitor`)
 - crates/fenestra-platform/src/monitor.rs: `struct_size` has nothing to do with monitors but `event_window.rs` imports it from there → move it to its own small module (§3, one concept per module)

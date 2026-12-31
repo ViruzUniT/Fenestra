@@ -1,5 +1,6 @@
 //! Unit tests for the event window's message translation and event queue.
 
+use fenestra_core::WindowId;
 use windows::Win32::Foundation::WPARAM;
 use windows::Win32::UI::WindowsAndMessaging::{
     SPI_SETMOUSESPEED, SPI_SETWORKAREA, WM_CLOSE, WM_DISPLAYCHANGE, WM_ENDSESSION,
@@ -76,10 +77,47 @@ fn query_end_session_and_unknown_messages_are_ignored() {
 }
 
 #[test]
+fn only_an_event_added_to_an_empty_queue_is_reported_as_first() {
+    assert!(queue_event(Event::DisplayChanged));
+    assert!(!queue_event(Event::DisplayChanged));
+
+    while next_event().is_some() {}
+    assert!(queue_event(Event::DisplayChanged));
+}
+
+#[test]
 fn queued_events_come_out_in_order() {
     queue_event(Event::DisplayChanged);
     queue_event(Event::CloseRequested);
     assert_eq!(next_event(), Some(Event::DisplayChanged));
     assert_eq!(next_event(), Some(Event::CloseRequested));
+    assert_eq!(next_event(), None);
+}
+
+#[test]
+fn repeated_window_change_is_queued_once() {
+    let first = Event::WindowChanged(WindowId(1));
+    let second = Event::WindowChanged(WindowId(2));
+    assert!(queue_event(first));
+    for event in [second, first, second] {
+        assert!(!queue_event(event));
+    }
+
+    assert_eq!(next_event(), Some(first));
+    assert_eq!(next_event(), Some(second));
+    assert_eq!(next_event(), None);
+}
+
+#[test]
+fn window_change_after_its_destruction_is_kept() {
+    let changed = Event::WindowChanged(WindowId(1));
+    let destroyed = Event::WindowDestroyed(WindowId(1));
+    for event in [changed, destroyed, changed, changed] {
+        queue_event(event);
+    }
+
+    assert_eq!(next_event(), Some(changed));
+    assert_eq!(next_event(), Some(destroyed));
+    assert_eq!(next_event(), Some(changed));
     assert_eq!(next_event(), None);
 }

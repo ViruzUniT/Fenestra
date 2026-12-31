@@ -2,14 +2,14 @@
 //! tiling window manager for Windows.
 
 use crate::logging::init_log;
-use fenestra_core::Monitor;
+use crate::window_manager::WindowManager;
 use fenestra_platform::{
-    Event, EventWindow, InstanceLock, InstanceLockError,
-    ShutdownReason::{self, CtrlC, Quit},
-    get_monitors, set_dpi_awareness,
+    EventWindow, InstanceLock, InstanceLockError, WindowEventHooks, WindowsError, get_monitors,
+    set_dpi_awareness,
 };
 
 mod logging;
+mod window_manager;
 
 fn main() -> Result<(), Box<dyn std::error::Error + Sync + Send>> {
     let _guard = init_log()?;
@@ -52,7 +52,7 @@ fn main() -> Result<(), Box<dyn std::error::Error + Sync + Send>> {
         }
     };
 
-    let mut monitors = match get_monitors() {
+    let monitors = match get_monitors() {
         Ok(monitors) => monitors,
         Err(err) => {
             tracing::error!(error = %err, "failed to get the monitors");
@@ -67,9 +67,18 @@ fn main() -> Result<(), Box<dyn std::error::Error + Sync + Send>> {
     }
 
     tracing::info!(version= %env!("CARGO_PKG_VERSION"), "Starting up");
-    let shutdown_reason = event_window.run(|event| window_handler(event, &mut monitors));
+
+    let mut manager = WindowManager::new(monitors);
+    let _window_event_hooks = match start_window_tracking(&mut manager) {
+        Ok(hooks) => hooks,
+        Err(err) => {
+            tracing::error!(error = %err, "failed to start window tracking");
+            return Err(err.into());
+        }
+    };
+    let shutdown_reason = event_window.run(|event| manager.handle(event));
     if let Err(err) = shutdown_reason {
-        tracing::error!(error = %err,"event loop failed");
+        tracing::error!(error = %err, "event loop failed");
         return Err(err.into());
     } else if let Ok(reason) = shutdown_reason {
         tracing::info!("Shutting down: {reason}");
@@ -78,24 +87,10 @@ fn main() -> Result<(), Box<dyn std::error::Error + Sync + Send>> {
     Ok(())
 }
 
-fn window_handler(event: Event, monitors: &mut Vec<Monitor>) -> Option<ShutdownReason> {
-    match event {
-        Event::CloseRequested | Event::SessionEnding => Some(Quit),
-        Event::Interrupted => Some(CtrlC),
-        Event::DisplayChanged => {
-            match get_monitors() {
-                Ok(new_list) if !new_list.is_empty() => {
-                    *monitors = new_list;
-                    tracing::info!(monitors = ?monitors);
-                }
-                Ok(_) => {
-                    tracing::warn!("returned monitor list is empty");
-                }
-                Err(err) => {
-                    tracing::warn!(error = %err, "failed to get the monitors");
-                }
-            }
-            None
-        }
-    }
+/// Starts watching for window changes and collects the visible windows that already exist.
+fn start_window_tracking(manager: &mut WindowManager) -> Result<WindowEventHooks, WindowsError> {
+    // The hooks come first, so no change during the listing is missed.
+    let hooks = WindowEventHooks::new()?;
+    manager.track_existing_windows()?;
+    Ok(hooks)
 }

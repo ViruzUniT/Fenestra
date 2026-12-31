@@ -2,10 +2,10 @@
 
 #![forbid(unsafe_code)]
 
-pub use crate::window::{TrackedWindows, WindowId};
+pub use crate::monitor::{Monitor, MonitorId, Rect};
+pub use crate::window::{TrackedWindows, TrackingChange, WindowId, WindowState};
 
+mod monitor;
 #[cfg(test)]
 mod tests;
 mod window;
-pub use crate::monitor::{Monitor, MonitorId, Rect};
-mod monitor;

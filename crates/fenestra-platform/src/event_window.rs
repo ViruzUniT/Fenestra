@@ -77,9 +77,10 @@ pub enum Event {
     /// Ctrl+C or Ctrl+Break in the console Fenestra was started from, or that console is
     /// being closed.
     Interrupted,
-    /// Another process created a window. It may be a control inside another window, and it
-    /// may already be gone again.
-    WindowCreated(WindowId),
+    /// Something about a window of another process changed that can affect whether the user
+    /// sees it. It may be a control inside another window, and it may already be gone, so
+    /// read its current state with [`window_state`](crate::window_state).
+    WindowChanged(WindowId),
     /// A window of another process was destroyed.
     WindowDestroyed(WindowId),
 }
@@ -303,6 +304,9 @@ pub(crate) fn event_for_message(message: u32, wparam: WPARAM) -> Option<Event> {
 
 /// Adds an event to the end of this thread's queue. Returns whether the queue was empty
 /// before.
+///
+/// Leaves out an [`Event::WindowChanged`] that is already waiting, because handling it reads
+/// the window's state at that time anyway. Dragging a window would otherwise fill the queue.
 pub(crate) fn queue_event(event: Event) -> bool {
     // Neither call can fail in practice: the queue is only borrowed for a push or a pop,
     // with no Win32 call in between that could re-enter, and the window procedure doesn't
@@ -313,10 +317,28 @@ pub(crate) fn queue_event(event: Event) -> bool {
             let Ok(mut events) = events.try_borrow_mut() else {
                 return false;
             };
+            if is_already_queued(&events, event) {
+                return false;
+            }
             events.push_back(event);
             events.len() == 1
         })
         .unwrap_or(false)
+}
+
+/// Whether `event` is a window change that is already waiting in `events`.
+///
+/// Only looks back to the window's destruction: a change after that is about a new window
+/// with the same ID, and handling it earlier would let the destruction remove the new window.
+fn is_already_queued(events: &VecDeque<Event>, event: Event) -> bool {
+    let Event::WindowChanged(id) = event else {
+        return false;
+    };
+    events
+        .iter()
+        .rev()
+        .take_while(|&&queued| queued != Event::WindowDestroyed(id))
+        .any(|&queued| queued == event)
 }
 
 /// Adds an event to this thread's queue from a callback that Windows runs inside

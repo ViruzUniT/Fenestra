@@ -5,9 +5,7 @@ pub use crate::error::WindowsError;
 pub use crate::event_window::{Event, EventWindow, ShutdownReason};
 pub use crate::instance_lock::{InstanceLock, InstanceLockError};
 pub use crate::monitor::{get_monitors, set_dpi_awareness};
-pub use crate::top_level_windows::{
-    WindowEventHook, WindowTrackingError, is_top_level, top_level_windows,
-};
+pub use crate::top_level_windows::{WindowEventHooks, top_level_windows, window_state};
 
 mod error;
 mod event_window;

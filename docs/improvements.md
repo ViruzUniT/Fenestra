@@ -24,9 +24,7 @@
 - crates/fenestra-platform/src/event_window.rs: `ctrl_handler` matches `CTRL_LOGOFF_EVENT`/`CTRL_SHUTDOWN_EVENT`, which never reach a process that owns a window (it gets `WM_ENDSESSION`) → drop those arms
 - crates/fenestra/src/main.rs: "Shutting down" doesn't say why → log the `ShutdownReason` as a structured field
 - crates/fenestra-platform/src/event_window.rs: `Drop` wraps the handler-removal error in `setup_error` only to log it → log the `windows` error directly
-- crates/fenestra-platform/src/top_level_windows.rs: a window that changes between top-level and child (`SetParent`) after it was created is not noticed → also handle `EVENT_OBJECT_PARENTCHANGE` if this turns out to matter in practice
-- crates/fenestra-platform/src/top_level_windows.rs: `WindowTrackingError` has hand-written `Display`/`Error` → derive with `thiserror` (§8), together with the other platform errors once the dependency is approved
-- crates/fenestra-platform/src/top_level_windows.rs: only the docs say that `WindowEventHook::new` must run on the event window's thread; on another thread its events are silently lost → take a `&EventWindow`, which is `!Sync`, so the compiler enforces it
+- crates/fenestra-platform/src/top_level_windows.rs: only the docs say that `WindowEventHooks::new` must run on the event window's thread; on another thread its events are silently lost → take a `&EventWindow`, which is `!Sync`, so the compiler enforces it
 - crates/fenestra-platform/src/top_level_windows.rs: if the WM thread stalls while roughly 10,000 window events pile up, Windows drops the newest ones without telling Fenestra, so windows go missing or stay listed → enumerate again after a long stall if this happens in practice
 - crates/fenestra-platform/src/monitor.rs: `RectWrapper` exists only to allow a `From` impl → a small `rect_from_win32(RECT) -> Rect` function
 - crates/fenestra-platform/src/monitor.rs: `add_window_to_list` collects monitors, not windows → rename it (e.g. `collect_monitor`)

@@ -3,7 +3,6 @@
 - crates/fenestra/Cargo.toml: `tracing-appender`/`tracing-subscriber` pinned per crate → move to `[workspace.dependencies]` like `tracing`
 - crates/fenestra/src/main.rs: an error from `init_log` goes to stderr, which is invisible once the binary has no console → also show it via a message box or a fallback log location
 - crates/fenestra/src/logging.rs: `with_file`/`with_line_number` print full `crates\...` paths on every line → consider only at debug level or shorter paths once logs get busy
-- tests/test.rs: at the workspace root with no package, so Cargo never compiles it → delete, or move to `crates/<crate>/tests/`
 - repo: Git LF→CRLF warnings on `Cargo.lock`/`Cargo.toml` → add `.gitattributes` with `* text=auto eol=lf`
 - crates/fenestra/src/logging.rs: first run prints "Error reading the log directory/files … os error 3" to stderr because the folder doesn't exist yet when old files are pruned → `create_dir_all` the log dir before building the appender
 - crates/fenestra/src/logging.rs: `FENESTRA_LOG_DIR` is undocumented and a relative value resolves against the current folder → document it with the other settings and reject or resolve relative paths
@@ -17,11 +16,9 @@
 - crates/fenestra-platform/src/instance_lock.rs: single-instance mutex name is a bare "Fenestra" (no namespace prefix, collision-prone) → name it `Local\Fenestra-<fixed GUID>`; never `Global\`, which would stop other users and Remote Desktop sessions from running their own Fenestra
 - crates/fenestra-platform/src/instance_lock.rs: hand-rolled `CloseHandle` in `InstanceLock::drop` → use the `windows` crate's `Owned<HANDLE>`, which already closes on drop
 - crates/fenestra/src/main.rs: `init_log` runs before the instance lock, so a second launch prunes and appends to the running instance's log files → acceptable for now; revisit when log pruning or file naming changes
-- crates/fenestra-platform/src/event_window.rs: `EventWindowError` has hand-written `Display`/`Error` → derive with `thiserror` (§8), together with `InstanceLockError` once the dependency is approved
-- crates/fenestra-platform/src/instance_lock.rs: `InstanceLockError::Mutex` puts the cause in its `Display` and also returns it from `source()`, so it is printed twice when the error chain is reported → keep only `source()`, like `EventWindowError`
-- crates/fenestra-platform/src/event_window.rs: `EventWindow` is `!Send` only because `HWND` happens to hold a raw pointer → add an explicit `PhantomData<*const ()>` marker so the "WM thread only" guarantee doesn't depend on a `windows` crate detail
+- crates/fenestra-platform/src/error.rs: `WindowsError` has hand-written `Display`/`Error` → derive with `thiserror` (§8), together with `InstanceLockError` once the dependency is approved
+- crates/fenestra-platform/src/{instance_lock,error}.rs: `InstanceLockError::Mutex` and `WindowsError` put the cause in their `Display` and also return it from `source()`, so it is printed twice when the error chain is reported → pick one: keep only `source()` and have the binary log the whole chain
 - crates/fenestra-platform/src/event_window.rs: when the message loop comes back, other threads (the hook thread) need a way to wake it → a `Send` proxy that pushes onto the mpsc channel and posts a `WM_APP` wake message to the event window
-- crates/fenestra-platform/src/event_window.rs: `cbSize` is computed at runtime with `try_from(..).unwrap_or(u32::MAX)`, which would silently pass a wrong size → a `const` computed once with a compile-time check
 - crates/fenestra-platform/src/event_window.rs: the platform type is named `Event`, the same name §7 gives the WM's channel enum → rename it (e.g. `SystemEvent`) before the WM-level `Event` exists
 - CLAUDE.md: points to `docs/status.md` and `docs/architecture.md`, which don't exist → create them or drop the references
 - crates/fenestra-platform/src/event_window.rs: `ctrl_handler` matches `CTRL_LOGOFF_EVENT`/`CTRL_SHUTDOWN_EVENT`, which never reach a process that owns a window (it gets `WM_ENDSESSION`) → drop those arms
@@ -31,3 +28,8 @@
 - crates/fenestra-platform/src/top_level_windows.rs: `WindowTrackingError` has hand-written `Display`/`Error` → derive with `thiserror` (§8), together with the other platform errors once the dependency is approved
 - crates/fenestra-platform/src/top_level_windows.rs: only the docs say that `WindowEventHook::new` must run on the event window's thread; on another thread its events are silently lost → take a `&EventWindow`, which is `!Sync`, so the compiler enforces it
 - crates/fenestra-platform/src/top_level_windows.rs: if the WM thread stalls while roughly 10,000 window events pile up, Windows drops the newest ones without telling Fenestra, so windows go missing or stay listed → enumerate again after a long stall if this happens in practice
+- crates/fenestra-platform/src/monitor.rs: `RectWrapper` exists only to allow a `From` impl → a small `rect_from_win32(RECT) -> Rect` function
+- crates/fenestra-platform/src/monitor.rs: `add_window_to_list` collects monitors, not windows → rename it (e.g. `collect_monitor`)
+- crates/fenestra-platform/src/monitor.rs: `struct_size` has nothing to do with monitors but `event_window.rs` imports it from there → move it to its own small module (§3, one concept per module)
+- crates/fenestra-platform/src/monitor.rs: `set_dpi_awareness` throws away the error it gets and reads `GetLastError` again → `.map_err(setup_error("set dpi awareness"))` on the result
+- crates/fenestra/src/main.rs: the monitor list is logged as one long line without a message, in two places → one small function that logs a line per monitor with separate fields and a message like "monitor found" (§10)

@@ -16,6 +16,7 @@ use std::ptr;
 use std::sync::atomic::{AtomicPtr, Ordering};
 
 use fenestra_core::WindowId;
+use windows::Win32::UI::WindowsAndMessaging::{SPI_SETWORKAREA, WM_SETTINGCHANGE};
 use windows::{
     Win32::{
         Foundation::{GetLastError, HINSTANCE, HWND, LPARAM, LRESULT, WPARAM},
@@ -29,6 +30,10 @@ use windows::{
     },
     core::{BOOL, PCWSTR, w},
 };
+
+use crate::WindowsError;
+use crate::error::setup_error;
+use crate::monitor::struct_size;
 
 /// Window class of the hidden event window.
 const CLASS_NAME: PCWSTR = w!("FenestraEventWindow");
@@ -64,7 +69,7 @@ thread_local! {
 pub enum Event {
     /// Something asked Fenestra to close, for example `taskkill` without `/F`.
     CloseRequested,
-    /// A monitor was added or removed, or a display's resolution changed.
+    /// A monitor was added or removed, or a display's resolution or work area changed.
     DisplayChanged,
     /// The user is signing out or Windows is shutting down. Windows may end the process
     /// soon after this, so cleanup can't wait.
@@ -77,31 +82,6 @@ pub enum Event {
     WindowCreated(WindowId),
     /// A window of another process was destroyed.
     WindowDestroyed(WindowId),
-}
-
-/// Why setting up or running the event window failed.
-#[derive(Debug)]
-pub struct EventWindowError {
-    /// What was being set up.
-    step: &'static str,
-    /// The underlying Win32 error.
-    source: windows::core::Error,
-}
-
-impl fmt::Display for EventWindowError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "failed to {}", self.step)
-    }
-}
-
-impl std::error::Error for EventWindowError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        Some(&self.source)
-    }
-}
-
-fn setup_error(step: &'static str) -> impl FnOnce(windows::core::Error) -> EventWindowError {
-    move |source| EventWindowError { step, source }
 }
 
 /// The hidden event window.
@@ -149,10 +129,10 @@ impl EventWindow {
     ///
     /// # Errors
     ///
-    /// [`EventWindowError`] if getting the module handle, registering the class, creating
+    /// [`WindowsError`] if getting the module handle, registering the class, creating
     /// the window or installing the console control handler fails, for example because an
     /// event window already exists in this process. Everything set up so far is undone.
-    pub fn new() -> Result<Self, EventWindowError> {
+    pub fn new() -> Result<Self, WindowsError> {
         // From here on, `Drop` undoes whatever has been set up if a later step fails.
         let mut event_window = Self {
             instance: HINSTANCE::default(),
@@ -169,7 +149,7 @@ impl EventWindow {
         event_window.instance = HINSTANCE::from(module);
 
         let wnd_class = WNDCLASSEXW {
-            cbSize: u32::try_from(size_of::<WNDCLASSEXW>()).unwrap_or(u32::MAX),
+            cbSize: const { struct_size::<WNDCLASSEXW>() },
             lpfnWndProc: Some(window_proc),
             hInstance: event_window.instance,
             lpszClassName: CLASS_NAME,
@@ -228,11 +208,11 @@ impl EventWindow {
     ///
     /// # Errors
     ///
-    /// [`EventWindowError`] if reading the message queue fails.
+    /// [`WindowsError`] if reading the message queue fails.
     pub fn run<F: FnMut(Event) -> Option<ShutdownReason>>(
         self,
         mut handler: F,
-    ) -> Result<ShutdownReason, EventWindowError> {
+    ) -> Result<ShutdownReason, WindowsError> {
         let mut msg = MSG {
             ..Default::default()
         };
@@ -313,6 +293,7 @@ pub(crate) fn event_for_message(message: u32, wparam: WPARAM) -> Option<Event> {
     match message {
         WM_CLOSE => Some(Event::CloseRequested),
         WM_DISPLAYCHANGE => Some(Event::DisplayChanged),
+        WM_SETTINGCHANGE if wparam.0 == SPI_SETWORKAREA.0 as usize => Some(Event::DisplayChanged),
         // `wparam` is 0 when the session end was cancelled.
         WM_ENDSESSION if wparam.0 != 0 => Some(Event::SessionEnding),
         WM_FENESTRA_INTERRUPT => Some(Event::Interrupted),
